@@ -91,7 +91,7 @@ def sincronizar(archivo, aplicar=True, quien="SISTEMA"):
     """Devuelve resumen. aplicar=False solo dice lo que haria."""
     bd.crear_tablas()
     filas = leer(archivo)
-    plan = calculos.agregar_calculados(bd.leer_viajes("0000-01-01", "9999-12-31"))
+    plan = calculos.todos_calculados()
     plan["_eco"] = plan["eco"].map(_k)
     plan["_tipo"] = plan["tipo_operacion"].map(_k)
     plan["_ref"] = pd.to_datetime(plan["cita_carga"], errors="coerce").fillna(pd.to_datetime(plan["fecha_plan"], errors="coerce"))

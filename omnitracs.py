@@ -65,6 +65,16 @@ def _hijos(nodo, nombre):
     return [h for h in nodo if _nombre(h.tag) == nombre]
 
 
+def _temperatura(pos):
+    """Lectura del termo si el command la manda (cajas refrigeradas). '' si no viene o viene vacia ('|  |')."""
+    for h in pos.iter():
+        if "temp" in _nombre(h.tag).lower():
+            t = (h.text or "").replace("|", " ").strip()
+            if t and any(c.isdigit() for c in t):
+                return " ".join(t.split())
+    return ""
+
+
 def construir_xml(inicio, fin):
     f = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S")
     return f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -124,6 +134,7 @@ def leer_respuesta(xml_texto):
                 "ubicacion": next((_texto_hijo(pos, t) for t in ("location", "address", "description", "reference",
                                                                "geoReference", "place", "landmark")
                                    if _texto_hijo(pos, t)), ""),
+                "temperatura": _temperatura(pos),
             }
             if alias not in ultimas or fecha > ultimas[alias]["_dt"]:
                 ultimas[alias] = registro

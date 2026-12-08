@@ -202,7 +202,7 @@ def pendientes_confirmar():
                                "(estado = 'POSPUESTO' AND pospuesto_hasta <= ?)", con, params=[bd.AHORA_TXT()])
     if pc.empty:
         return pc
-    v = calculos.agregar_calculados(bd.leer_viajes("0000-01-01", "9999-12-31"))
+    v = calculos.todos_calculados()
     v = v[v["id"].isin(pc["viaje_id"]) & ~v["estatus"].isin(ESTATUS_CERRADOS)]
     t = pc.merge(v[["id", "eco", "tipo_operacion", "cliente", "origen", "destino", "cita_carga", "salida_carga",
                     "cita_descarga", "llegada_descarga", "estatus"]],

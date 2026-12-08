@@ -50,7 +50,7 @@ class Contexto:
         self.nombre_de = {_k(m): n for m, n in zip(ops["nomina"], ops["nombre"]) if _k(m) and _k(n)}
 
         # viajes del TMS que siguen abiertos (todas las fechas)
-        todos = calculos.agregar_calculados(bd.leer_viajes("0000-01-01", "9999-12-31"))
+        todos = calculos.todos_calculados()
         self.abiertos = todos[~todos["estatus"].isin(ESTATUS_CERRADOS)].copy()
 
         # viajes 'open' de la vista ZAM
@@ -96,26 +96,43 @@ class Contexto:
         return None
 
     # ---------------------------------------------------- disponibles para listas
+    def _en_uso(self, columna):
+        """Valores de 'columna' con viaje abierto en el TMS (una sola vez para toda la lista)."""
+        cache = self.__dict__.setdefault("_uso", {})
+        if columna not in cache:
+            cache[columna] = set(self.abiertos[columna].map(_k)) - {""}
+        return cache[columna]
+
     def eco_asignable(self, eco):
         k = _k(eco)
-        return (self.situacion.get(k) == "OPERANDO" and self._viaje_tms("eco", k, None) is None
-                and self._viaje_zam("eco", k) is None and k not in self.dyr["eco"])
+        return (self.situacion.get(k) == "OPERANDO" and k not in self._en_uso("eco")
+                and k not in self.ecos_activos_zam() and k not in self.dyr["eco"])
+
+    def _ocupados(self):
+        """Nombres y nominas con viaje abierto (TMS o ZAM), calculados una sola vez para toda la lista."""
+        if not hasattr(self, "_ocup"):
+            a = self.abiertos
+            self._ocup = ({_k(x) for x in a["operador"]} | {_k(x) for x in a["nomina"]}) - {""}
+            self._ocup_zam = (set(self.zam["nomina"].map(_k)) - {""}) if not self.zam.empty else set()
+        return self._ocup, self._ocup_zam
 
     def operador_asignable(self, nombre):
         k = _k(nombre)
         nomina = self.nomina_de.get(k, "")
         if k in self.op_ausente or (nomina and nomina in self.op_ausente):
             return False
-        return (self._viaje_tms_operador(k, nomina, None) is None
-                and self._viaje_zam("nomina", nomina) is None)
+        ocup, ocup_zam = self._ocupados()
+        return k not in ocup and not (nomina and nomina in ocup) and not (nomina and nomina in ocup_zam)
 
     def remolque_asignable(self, remolque):
         k = _k(remolque)
-        return (self.situacion_remolque.get(k, "OPERANDO") == "OPERANDO" and self._viaje_tms("remolque_1", k, None) is None
+        return (self.situacion_remolque.get(k, "OPERANDO") == "OPERANDO" and k not in self._en_uso("remolque_1")
                 and k not in self.dyr["remolque"])
 
     def ecos_activos_zam(self):
-        return set(self.zam["eco"].map(_k)) - {""} if not self.zam.empty else set()
+        if not hasattr(self, "_ecos_zam"):
+            self._ecos_zam = set(self.zam["eco"].map(_k)) - {""} if not self.zam.empty else set()
+        return self._ecos_zam
 
 
 def _desc_tms(v):

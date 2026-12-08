@@ -14,7 +14,7 @@ import sys as _sys
 
 # Al publicar cambios, Streamlit solo vuelve a leer app.py: los demas archivos del TMS se quedan en memoria
 # con la version vieja. Aqui se recargan los que cambiaron (el TMS sigue funcionando, no hace falta reiniciar).
-_MODULOS_TMS = ["configuracion", "columnas", "nube", "base_datos", "calculos", "conciliacion", "reglas", "estilo",
+_MODULOS_TMS = ["configuracion", "columnas", "nube", "base_datos", "vistas_monitoreo", "calculos", "conciliacion", "reglas", "estilo",
                 "omnitracs", "zam", "estatus_clientes", "respaldos", "importar_plan", "usuarios_excel", "catalogos_excel",
                 "operativo", "coherencia", "paradas", "zam_excel",
                 "dyr", "flota", "mantenimiento", "disponibilidad"]
@@ -58,6 +58,7 @@ import mantenimiento
 import reglas
 import respaldos
 import usuarios_excel
+import vistas_monitoreo as vm
 import zam
 from columnas import (CATALOGO_DE, CATALOGOS, COLUMNAS, CONTEXTO, ESTATUS_CERRADOS, FICHA_REQUERIDOS, LISTAS,
                       PENDIENTES, PERMISOS, PESTANAS, ROLES, SITUACIONES, TIPO_POR_CLAVE, TITULO_POR_CLAVE,
@@ -1150,7 +1151,51 @@ def _alerta(f, ahora):
     return 2, "🟢 En tiempo"
 
 
-def armar_monitoreo(dia, tipo_sel, incluir_libres):
+def _zam_por_eco():
+    """Viaje ZAM abierto de cada unidad (el de salida mas reciente): {clave: {sid, tipo, cliente, nomina, origen, destino}}."""
+    z = bd.leer_zam()
+    if z.empty:
+        return {}
+    with bd.conexion() as con:
+        try:
+            clas = {str(s): (t, c) for s, t, c in con.execute("SELECT shipment_id, tipo_operacion, cliente FROM zam_clasif")}
+        except Exception:
+            clas = {}
+    z = z[z["eco"].notna() & (z["eco"].astype(str).str.strip() != "")].sort_values("salida_plan")
+    salida = {}
+    for r in z.to_dict("records"):
+        tipo, cli = clas.get(str(r["shipment_id"]), (None, None))
+        salida[omnitracs.normalizar_alias(r["eco"])] = {
+            "sid": str(r["shipment_id"]), "tipo": tipo, "cliente": cli, "nomina": r.get("nomina"),
+            "origen": r.get("origen_id"), "destino": r.get("destino_id")}
+    return salida
+
+
+def _flota_monitoreo(dia):
+    """Toda la flota calculada UNA vez y compartida entre todos los usuarios (se rehace solo cuando algo cambia
+    en la base: posiciones nuevas, un viaje, una observacion... o al cambiar el minuto)."""
+    llave = (str(dia), bd._VERSION[0], bd.huella_viajes(), pd.Timestamp.now().floor("min"))
+    return vm.compartida("flota", llave, lambda: _calcular_flota(dia))
+
+
+def armar_monitoreo(dia, vista_sel=None, ver_prestadas=False):
+    """Una fila por tracto. vista_sel = hoja del cliente (vistas_monitoreo.VISTAS) o TODA / None = toda la flota.
+    Cada unidad sale en UN solo cliente (el de su viaje; si no trae, el de su base). Las prestadas solo si se piden."""
+    t = _flota_monitoreo(dia)
+    if t.empty or vista_sel in (None, vm.TODA):
+        return t
+    propias = t["vista"] == vista_sel
+    prestadas = (t["vista_base"] == vista_sel) & ~propias
+    if not ver_prestadas:
+        return t[propias].reset_index(drop=True)
+    t = t[propias | prestadas].copy()
+    pr = t["vista_base"].eq(vista_sel) & t["vista"].ne(vista_sel)
+    t.loc[pr, "alerta"] = "🔁 Prestada a " + t.loc[pr, "vista"].astype(str) + " (se monitorea allá)"
+    t.loc[pr, "_prio"] = 4
+    return t.sort_values(["_prio", "eco"]).reset_index(drop=True)
+
+
+def _calcular_flota(dia):
     """Una fila por tracto (como el Excel): operador, remolque, cliente, estatus, posición, citas y alerta."""
     ahora = pd.Timestamp.now()
     plan = cargar_plan(dia, True)
@@ -1166,34 +1211,69 @@ def armar_monitoreo(dia, tipo_sel, incluir_libres):
         uni = pd.concat([uni, pd.DataFrame({"eco": faltan["eco"], "operador_habitual": None,
                                             "situacion": "OPERANDO"})], ignore_index=True)
     uni["clave"] = uni["eco"].map(omnitracs.normalizar_alias)
+    uni = uni.drop_duplicates("clave")
     uni["situacion"] = uni["situacion"].fillna("OPERANDO").replace("", "OPERANDO")
 
-    # --- posición Omnitracs (una por ECO)
-    pos = una_por_eco(posiciones_por_eco(abiertos["eco"].tolist()))
-    pos = pos[["clave", "alias", "fecha", "ignicion", "velocidad", "latitud", "longitud", "en_mov"]]
+    # --- posición Omnitracs (una por ECO) + la del remolque
+    pos_todas = posiciones_por_eco(abiertos["eco"].tolist())
+    for c in ("ubicacion", "temperatura"):
+        if c not in pos_todas.columns:
+            pos_todas[c] = None
+    pos = una_por_eco(pos_todas)
+    pos = pos[["clave", "alias", "fecha", "ignicion", "velocidad", "latitud", "longitud", "en_mov", "ubicacion",
+               "temperatura"]]
     t = uni.merge(pos, on="clave", how="left")
-    cols_viaje = ["clave", "id", "pedido", "operador", "nomina", "tipo_operacion", "cliente", "origen", "destino", "remolque_1",
+    cols_viaje = ["clave", "id", "pedido", "num_viaje", "operador", "nomina", "tipo_operacion", "cliente", "origen", "destino",
+                  "localidad_destino", "remolque_1", "sello_1", "sello_2", "inicio_ruta",
                   "estatus", "cita_carga", "llegada_carga", "cita_descarga", "llegada_descarga", "estadia"]
     t = t.merge(abiertos[cols_viaje].rename(columns={"estatus": "estatus_viaje", "operador": "operador_viaje"}),
                 on="clave", how="left")
     t["_viaje"] = t["id"].notna()
 
-    # --- segmento: solo el cliente / tipo de operación elegido
-    if tipo_sel != "(Todos)":
-        ultimo = bd.ultimo_tipo_por_eco()
-        del_tipo = t["tipo_operacion"] == tipo_sel
-        libres_del_tipo = (~t["_viaje"]) & t["eco"].map(lambda e: ultimo.get(str(e)) == tipo_sel)
-        t = t[del_tipo | (libres_del_tipo if incluir_libres else False)].copy()
-    if t.empty:
-        return t
+    # --- CONVERGENCIA: cada unidad en UN solo cliente (plan > ZAM > base > último viaje)
+    zam = _zam_por_eco()
+    t["_zam"] = t["clave"].map(lambda c: zam.get(c))
+    base = {omnitracs.normalizar_alias(e): v for e, v in vm.bases().items()}
+    ultimo = {omnitracs.normalizar_alias(e): tp for e, tp in bd.ultimo_tipo_por_eco().items()}
+    asig = [vm.asignar(c, tv if v else None, (z or {}).get("tipo") if not v and z else None, base.get(c), ultimo.get(c))
+            for c, tv, v, z in zip(t["clave"], t["tipo_operacion"], t["_viaje"], t["_zam"])]
+    t["vista"] = [a[0] for a in asig]
+    t["vista_base"] = [a[1] for a in asig]
+    t["vista_fuente"] = [a[2] for a in asig]
+    solo_zam = (~t["_viaje"]) & t["_zam"].notna()
+    if solo_zam.any():                                     # trae viaje en ZAM que no está en el plan del TMS
+        zz = t.loc[solo_zam, "_zam"]
+        t.loc[solo_zam, "cliente"] = zz.map(lambda z: z["cliente"] or z["tipo"])
+        t.loc[solo_zam, "tipo_operacion"] = zz.map(lambda z: z["tipo"])
+        t.loc[solo_zam, "nomina"] = zz.map(lambda z: z["nomina"])
+        t.loc[solo_zam, "origen"] = zz.map(lambda z: z["origen"])
+        t.loc[solo_zam, "destino"] = zz.map(lambda z: z["destino"])
+    t["viaje"] = [(_txt(nv) or (z or {}).get("sid") or "") for nv, z in zip(t["num_viaje"], t["_zam"])]
 
     # --- datos de apoyo
     cat_ops = bd.leer_catalogo("operadores")
     ops = cat_ops.drop_duplicates("nombre").set_index("nombre")["telefono"].to_dict()
     tel_nom = {reglas._k(n): tl for n, tl in zip(cat_ops["nomina"], cat_ops["telefono"]) if reglas._k(n) and tl}
+    nom_de = cat_ops.drop_duplicates("nombre").set_index("nombre")["nomina"].to_dict()
     t["operador"] = t["operador_viaje"].where(t["operador_viaje"].notna(), t["operador_habitual"])
+    t["nomina"] = [n if _txt(n) else nom_de.get(o) for n, o in zip(t["nomina"], t["operador"])]
     t["telefono"] = [tel_nom.get(reglas._k(n)) or (ops.get(o) if o else None)            # por NÓMINA y si no, por nombre
                      for n, o in zip(t["nomina"], t["operador"])]
+    t["ruta"] = [f"{o} → {d}" if _txt(o) and _txt(d) else "" for o, d in zip(t["origen"], t["destino"])]
+    t["ciudad_destino"] = t["localidad_destino"]
+    t["salida_ruta"] = pd.to_datetime(t["inicio_ruta"], errors="coerce")
+    rem_pos = pos_todas[pos_todas["tipo"] == "REMOLQUE"].sort_values("fecha")
+    rem_pos = {omnitracs.normalizar_alias(a): (u, la, lo, f) for a, u, la, lo, f in
+               zip(rem_pos["alias"], rem_pos["ubicacion"], rem_pos["latitud"], rem_pos["longitud"], rem_pos["fecha"])}
+
+    def _ubic_rem(r):
+        p = rem_pos.get(omnitracs.normalizar_alias(r)) if _txt(r) else None
+        if not p:
+            return "", ""
+        u = p[0] if _txt(p[0]) else (f"{p[1]:.5f}, {p[2]:.5f}" if pd.notna(p[1]) and pd.notna(p[2]) else "")
+        return u, str(p[3] or "")[5:16]
+    ur = t["remolque_1"].map(_ubic_rem)
+    t["remolque_ubic"], t["remolque_hora"] = ur.map(lambda x: x[0]), ur.map(lambda x: x[1])
     # --- 🟤 VACÍO: unidad sin viaje que salió de su última descarga hace poco (va de regreso, aún no está libre)
     recientes = bd.leer_viajes(dia - timedelta(days=3), dia + timedelta(days=1))
     sal = pd.to_datetime(recientes["salida_descarga"], errors="coerce")
@@ -1215,6 +1295,8 @@ def armar_monitoreo(dia, tipo_sel, incluir_libres):
             return "↩️ DEVOLUCIÓN"
         if f["_viaje"]:
             return ESTATUS1.get(f["estatus_viaje"], f["estatus_viaje"] or "🟡 ASIGNADO")
+        if f["_zam"]:                                   # ZAM ya le dio viaje: está ocupada aunque el plan no lo tenga
+            return "🟡 ASIGNADO"
         if reglas._k(f["operador_habitual"]) in ausentes_mon:
             return "😴 SIN OPERADOR"
         if f["clave"] in vacio:
@@ -1238,6 +1320,8 @@ def armar_monitoreo(dia, tipo_sel, incluir_libres):
     m2 = t["eco"].map(lambda e: manual.get(str(e), {}).get("estatus2"))
     t["estatus1"] = m1.where(m1.notna() & ~t["situacion"].isin(list(ESTATUS1_SITUACION)), t["estatus1"])
     t["estatus2"] = m2.where(m2.notna(), t["estatus2"])
+    for x in vm.EXTRAS:
+        t[x] = t["eco"].map(lambda e: manual.get(str(e), {}).get(x, ""))
 
     # --- tiempos de reporte y de detenida
     fecha = pd.to_datetime(t["fecha"], errors="coerce")
@@ -1260,6 +1344,16 @@ def armar_monitoreo(dia, tipo_sel, incluir_libres):
     t["_por_confirmar"] = t["id"].map(lambda i: pd.notna(i) and int(i) in ids_pc)
     al = t.apply(lambda f: _alerta(f, ahora), axis=1)
     t["_prio"], t["alerta"] = [a[0] for a in al], [a[1] for a in al]
+    # --- doble check con ZAM
+    for i in t.index[solo_zam & (t["situacion"] == "OPERANDO")]:
+        t.at[i, "alerta"] = f"📋 Viaje ZAM {t.at[i, '_zam']['sid']} sin plan en el TMS"
+        t.at[i, "_prio"] = 1
+    for i in t.index[t["_viaje"] & t["_zam"].notna()]:
+        nv, sid = reglas._k(t.at[i, "num_viaje"]), reglas._k(t.at[i, "_zam"]["sid"])
+        if nv and sid and nv != sid:
+            t.at[i, "alerta"] = f"⚠️ ZAM trae el viaje {sid} y el plan dice {nv}" + (
+                f" · {t.at[i, 'alerta']}" if t.at[i, "alerta"] and "En tiempo" not in t.at[i, "alerta"] else "")
+            t.at[i, "_prio"] = min(t.at[i, "_prio"], 1)
     en_dyr = t["clave"].isin(set(dyr_eco))
     t.loc[en_dyr, "alerta"] = t.loc[en_dyr, "clave"].map(lambda c: f"↩️ Devolución DYR sin liberar (folio {dyr_eco[c]})") \
         + t.loc[en_dyr, "alerta"].map(lambda a: f" · {a}" if a and "En tiempo" not in a else "")
@@ -1270,10 +1364,16 @@ def armar_monitoreo(dia, tipo_sel, incluir_libres):
                  for la, lo in zip(t["latitud"], t["longitud"])]
     t["observaciones"] = t["eco"].map(lambda e: manual.get(str(e), {}).get("texto", ""))
     t["en_mov"] = t["en_mov"].fillna(False).astype(bool)
+    t = t.drop(columns=["_zam"])
     return t.sort_values(["_prio", "eco"]).reset_index(drop=True)
 
 
-COLOR_MAPA = {0: [214, 40, 40, 230], 1: [245, 130, 32, 230], 2: [34, 160, 80, 230], 3: [110, 120, 130, 220]}
+def _txt(v):
+    return "" if v is None or (isinstance(v, float) and pd.isna(v)) else str(v).strip()
+
+
+COLOR_MAPA = {0: [214, 40, 40, 230], 1: [245, 130, 32, 230], 2: [34, 160, 80, 230], 3: [110, 120, 130, 220],
+              4: [180, 180, 190, 160]}
 
 
 def _vista_mapa(m):
@@ -1339,6 +1439,7 @@ def _aplicar_monitoreo(cambios, situaciones, resumen):
         partes = []
         if "texto" in c:
             partes.append(f"OBSERVACIONES: {c['texto'] or '(borrada)'}")
+        partes += [f"{x.upper()}: {c[x] or '(vacío)'}" for x in vm.EXTRAS if x in c]
         partes += [f"{campo}: {a} → {n}" for e, campo, a, n, _ in resumen if e == eco_u]
         bd.bitacora(USR, "MONITOREO_CAMBIO", f"unidad {eco_u}", "; ".join(partes))
     st.session_state.mon_ver = st.session_state.get("mon_ver", 0) + 1
@@ -1460,30 +1561,38 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
 
     # ------------------------------ qué se está viendo
     segmento = tipo_sel != "(Todos)"
-    incluir = True
-    if segmento:
-        incluir = st.checkbox("➕ Incluir unidades libres que últimamente trabajaron este cliente", value=True,
-                              key="mon_incluir_libres",
-                              help="Son unidades sin viaje abierto cuyo último viaje (últimos 30 días) fue de este tipo de operación. "
-                                   "Sirven para decidir a quién asignar el siguiente pedido.")
+    hojas = [vm.TODA] + list(vm.VISTAS) + [vm.SIN_CLIENTE]
+    por_filtro = vm.vista_de(tipo_sel) if segmento else None
+    h1, h2 = st.columns([2, 3])
+    hoja = h1.selectbox("📋 Hoja de monitoreo (cliente)", hojas, index=hojas.index(por_filtro) if por_filtro else 0,
+                        key=f"mon_hoja_{tipo_sel}",
+                        help="Cada cliente con SUS columnas, como su hoja del Excel de seguimiento. Cada unidad aparece "
+                             "en un solo cliente: el de su viaje (plan o ZAM); si está libre, el de su base "
+                             "(CIRCUITO en 🟢 Disponibilidad).")
+    ver_prestadas = False
+    if hoja != vm.TODA:
+        ver_prestadas = h2.checkbox("🔁 Ver también las de esta hoja que hoy trabajan para otro cliente", value=False,
+                                    key="mon_prestadas",
+                                    help="Antes salían como '0 PRESTAMO' en el Excel. Aquí se monitorean en el cliente "
+                                         "donde trabajan; esta casilla solo las muestra al final, como referencia.")
     vista = st.radio("Ver", ["🚚 Tractos", "🛞 Remolques", "❓ Unidades fuera de catálogo"],
                      horizontal=True, key="vista_mon", label_visibility="collapsed")
 
     pos_todas = posiciones_por_eco()
     if vista.startswith("🚚"):
-        clave_ed = f"mon_ed_{tipo_sel}_{incluir}_{st.session_state.get('mon_ver', 0)}"
+        clave_ed = f"mon_ed_{hoja}_{ver_prestadas}_{st.session_state.get('mon_ver', 0)}"
         pendiente_obs = bool(st.session_state.get(clave_ed, {}).get("edited_rows"))
         if pendiente_obs and "mon_cache" in st.session_state:      # no mover las filas mientras se escribe
             tabla = st.session_state.mon_cache
         else:
-            tabla = armar_monitoreo(dia, tipo_sel, incluir)
+            tabla = armar_monitoreo(dia, hoja, ver_prestadas)
             st.session_state.mon_cache = tabla
         if tabla.empty:
-            st.info(f"No hay unidades de {tipo_sel} en el plan. Quita el filtro de la izquierda para ver todas.")
+            st.info(f"No hay unidades en la hoja {hoja}. Elige 🚚 Toda la flota para ver todas.")
             return
 
         # ------------------------------ tarjetas (resumen para decidir rápido)
-        titulo = f" · {tipo_sel}" if segmento else ""
+        titulo = "" if hoja == vm.TODA else f" · {hoja}"
         st.markdown(f"**📊 Resumen{titulo}**")
         k = st.columns(6)
         k[0].metric("Unidades", len(tabla))
@@ -1507,11 +1616,10 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
         elif filtro.startswith("⚪"):
             datos = tabla[tabla["estatus1"] == ESTATUS1["DISPONIBLE"]]
 
-        orden = ["alerta", "eco", "estatus1", "estatus2", "operador", "telefono", "cliente", "pedido", "origen", "destino", "paradas",
-                 "remolque_1", "velocidad", "ignicion", "reporto", "detenida_desde", "cita_carga", "para_carga",
-                 "cita_descarga", "para_descarga", "estadia", "mapa", "observaciones"]
+        orden = list(dict.fromkeys(["alerta"] + vm.columnas_de(hoja) + ["mapa"]))
+        editables = ["observaciones", "estatus1", "estatus2"] + [x for x in vm.EXTRAS if x in orden]
         st.caption(f"{len(datos)} unidades en esta vista. Ordenadas: primero las que necesitan atención. "
-                   + ("Puedes cambiar **ESTATUS 1, ESTATUS 2 y OBSERVACIONES** y presionar Guardar."
+                   + ("Puedes cambiar las columnas con ✏️ y presionar Guardar."
                       if puede_editar else "Solo el perfil **TC** puede cambiar los estatus y las observaciones."))
         cc = {"alerta": st.column_config.TextColumn("ALERTA", width="medium"),
               "eco": st.column_config.TextColumn("ECO", width="small"),
@@ -1534,10 +1642,31 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
               "cita_descarga": st.column_config.DatetimeColumn("CITA DESCARGA", format="DD/MM HH:mm"),
               "para_descarga": "PARA DESCARGA", "estadia": "ESTADÍA",
               "mapa": st.column_config.LinkColumn("MAPA", display_text="🗺️ Ver", width="small"),
-              "observaciones": st.column_config.TextColumn("OBSERVACIONES ✏️", width="large")}
+              "observaciones": st.column_config.TextColumn("OBSERVACIONES ✏️", width="large"),
+              "vista": st.column_config.TextColumn("HOJA", help="Cliente donde se monitorea la unidad"),
+              "viaje": st.column_config.TextColumn("VIAJE", help="# de viaje del plan; si no trae, el viaje abierto en ZAM"),
+              "nomina": "NÓMINA", "ruta": "RUTA", "ciudad_destino": "CIUDAD DESTINO",
+              "ubicacion": st.column_config.TextColumn("UBICACIÓN", width="medium"),
+              "temperatura": st.column_config.TextColumn("TEMP.", help="Lectura del termo que manda Omnitracs (si la manda)"),
+              "t_ok": st.column_config.SelectboxColumn("T OK/NOK" + (" ✏️" if puede_editar else ""), options=vm.OPCIONES_T_OK,
+                                                       width="small"),
+              "asignacion": st.column_config.TextColumn("ASIGNACIÓN" + (" ✏️" if puede_editar else ""), width="medium"),
+              "camara": st.column_config.SelectboxColumn("CÁMARA" + (" ✏️" if puede_editar else ""),
+                                                         options=vm.OPCIONES_CAMARA, width="small"),
+              "sello_1": "SELLO 1", "sello_2": "SELLO 2",
+              "salida_ruta": st.column_config.DatetimeColumn("SALIDA A RUTA", format="DD/MM HH:mm"),
+              "remolque_ubic": st.column_config.TextColumn("UBICACIÓN REMOLQUE", width="medium"),
+              "remolque_hora": "HORA REMOLQUE"}
+        for col, tit in vm.titulos_de(hoja).items():         # nombres propios de la hoja del cliente (TANQUE, COMENTARIOS...)
+            base_cc = cc.get(col)
+            if isinstance(base_cc, str) or base_cc is None:
+                cc[col] = tit
+            else:
+                cc[col] = st.column_config.TextColumn(tit + (" ✏️" if col in editables and puede_editar else ""),
+                                                      width="large" if col == "observaciones" else None)
         editado = st.data_editor(
             datos[orden], column_config=cc, hide_index=True, key=clave_ed, height=520,
-            disabled=[c for c in orden if c not in ("observaciones", "estatus1", "estatus2") or not puede_editar])
+            disabled=[c for c in orden if c not in editables or not puede_editar])
         if puede_editar:
             gc1, gc2, _ = st.columns([1.4, 1.4, 4])
             if gc1.button("💾 Guardar cambios", type="primary", key="mon_guardar"):
@@ -1547,6 +1676,9 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
                     eco_u, c = str(antes["eco"]), {}
                     if (r["observaciones"] or "") != (antes["observaciones"] or ""):
                         c["texto"] = r["observaciones"]
+                    for x in vm.EXTRAS:
+                        if x in r.index and (r[x] or "") != (antes[x] or ""):
+                            c[x] = r[x] or None
                     if r["estatus1"] != antes["estatus1"]:
                         nuevo1 = r["estatus1"]
                         if nuevo1 == AUTOMATICO and antes["situacion"] in ESTATUS1_SITUACION:
@@ -1583,7 +1715,9 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
                     st.session_state.pop("mon_confirmar", None)
                     _refrescar_monitoreo()
                 if q2.button("❌ No, mantener el estatus actual", key="mon_no"):
-                    solo_texto = {e: {"texto": c["texto"]} for e, c in pend_c["cambios"].items() if "texto" in c}
+                    solo_texto = {e: {k: v for k, v in c.items() if k not in ("estatus1", "estatus2")}
+                                  for e, c in pend_c["cambios"].items()}
+                    solo_texto = {e: c for e, c in solo_texto.items() if c}
                     _aplicar_monitoreo(solo_texto, {}, [])
                     bd.bitacora(USR, "MONITOREO_ESTATUS_NO_CAMBIADO", "", "; ".join(f"{e} {c}: se mantuvo {a}" for e, c, a, _, _ in pend_c["resumen"]))
                     st.session_state.pop("mon_confirmar", None)

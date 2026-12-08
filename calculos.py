@@ -65,7 +65,8 @@ def calcular_estadia(df, ahora, estadias=None):
     En cuanto se captura la SALIDA DE DESCARGA el conteo se detiene: ya no se genera mas estadia."""
     estadias = bd.leer_estadias() if estadias is None else estadias
     cliente = df["cliente"] if "cliente" in df.columns else pd.Series(None, index=df.index, dtype=object)
-    libre = cliente.map(lambda c: horas_libres_de(c, estadias))
+    por_cliente = {c: horas_libres_de(c, estadias) for c in cliente.dropna().unique()}   # una vez por cliente
+    libre = cliente.map(por_cliente)
     texto = pd.Series("N/A", index=df.index, dtype=object)
     # reloj de cada viaje: hasta ahora, o hasta su salida de descarga si ya la tiene (ahi se detiene todo)
     tope = df["salida_descarga"].fillna(ahora)
@@ -118,3 +119,18 @@ def agregar_calculados(df, ahora=None):
     df["t_servicio"] = a_texto(duracion(df["llegada_carga"], df["salida_descarga"], ahora))
     df["estadia"] = calcular_estadia(df, ahora)
     return df
+
+
+# ---------------------------------------------------------- TODOS los viajes ya calculados (memoria compartida)
+_MEMORIA = {"llave": None, "df": None}
+
+
+def todos_calculados():
+    """= agregar_calculados(bd.leer_viajes(todo)), pero se calcula una vez por minuto y solo si algo cambio.
+    Lo comparten todas las pantallas y todos los usuarios (antes se recalculaba muchas veces por clic)."""
+    ahora = pd.Timestamp.now().floor("min")
+    llave = (bd.huella_viajes(), ahora)
+    if _MEMORIA["llave"] != llave:
+        _MEMORIA["df"] = agregar_calculados(bd.leer_viajes("0000-01-01", "9999-12-31"), ahora)
+        _MEMORIA["llave"] = llave
+    return _MEMORIA["df"].copy()

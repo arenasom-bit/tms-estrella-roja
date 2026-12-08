@@ -113,7 +113,7 @@ def una_por_eco(pos):
 def viaje_por_eco():
     """El viaje que 'trae' cada unidad: el ACTIVO (el mas reciente) o, si no tiene,
     el ultimo que quedo DESCARGANDO (TC lleno llegadas y OPS aun no llena la salida)."""
-    t = calculos.agregar_calculados(bd.leer_viajes("0000-01-01", "9999-12-31"))
+    t = calculos.todos_calculados()
     if t.empty:
         return t
     t["_activo"] = calculos.es_activo(t)

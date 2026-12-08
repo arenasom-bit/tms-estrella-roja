@@ -54,7 +54,7 @@ def finalizar_automatico():
 
 # ---------------------------------------------------------- 2) y 3) depuracion
 def _todos_activos():
-    todos = calculos.agregar_calculados(bd.leer_viajes("0000-01-01", "9999-12-31"))
+    todos = calculos.todos_calculados()
     act = todos[calculos.es_activo(todos)].copy()
     act["_ref"] = act["cita_carga"].fillna(pd.to_datetime(act["fecha_plan"], errors="coerce"))
     return act.sort_values(["_ref", "id"])          # el ULTIMO de cada grupo es el mas reciente

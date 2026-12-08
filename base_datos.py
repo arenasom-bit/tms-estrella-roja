@@ -45,6 +45,9 @@ def _situacion_por_defecto(con):
         con.execute("UPDATE remolques SET situacion = 'OPERANDO' WHERE situacion IS NULL OR TRIM(situacion) = ''")
 
 
+_VERSION = [0]          # sube cada vez que este programa guarda algo: invalida la memoria de viajes
+
+
 @contextmanager
 def conexion():
     if nube.activa() and not nube.estado()["revisada"]:
@@ -53,6 +56,8 @@ def conexion():
     try:
         yield con
         con.commit()
+        if con.total_changes:
+            _VERSION[0] += 1
     except Exception:
         con.rollback()
         raise
@@ -116,6 +121,8 @@ def _crear_tablas():
         )
         if "ubicacion" not in {f[1] for f in con.execute("PRAGMA table_info(posiciones)")}:
             con.execute("ALTER TABLE posiciones ADD COLUMN ubicacion TEXT")     # texto que manda el command (si lo manda)
+        if "temperatura" not in {f[1] for f in con.execute("PRAGMA table_info(posiciones)")}:
+            con.execute("ALTER TABLE posiciones ADD COLUMN temperatura TEXT")   # termo (cajas refrigeradas), si lo manda
         con.execute("CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor TEXT)")
         # viajes abiertos que reporta la vista ZAM (se reemplaza completa en cada actualizacion)
         con.execute(
@@ -133,7 +140,8 @@ def _crear_tablas():
         con.execute("CREATE TABLE IF NOT EXISTS zam_ignorados (clave TEXT PRIMARY KEY)")
         # observaciones del monitoreo (una por unidad, como la columna OBSERVACIONES del Excel)
         con.execute("CREATE TABLE IF NOT EXISTS monitoreo_obs (eco TEXT PRIMARY KEY, texto TEXT, actualizado TEXT)")
-        for col in ("estatus1", "estatus2", "estatus_actualizado"):          # ESTATUS 1 y 2 manuales (como en el Excel)
+        for col in ("estatus1", "estatus2", "estatus_actualizado",          # ESTATUS 1 y 2 manuales (como en el Excel)
+                    "t_ok", "asignacion", "camara"):                         # T OK/NOK, ASIGNACION (KN), CAMARA (NATURA)
             if col not in {f[1] for f in con.execute("PRAGMA table_info(monitoreo_obs)")}:
                 con.execute(f"ALTER TABLE monitoreo_obs ADD COLUMN {col} TEXT")
         # desde cuando esta detenida cada unidad (para la columna DETENIDA DESDE)
@@ -146,6 +154,8 @@ def _crear_tablas():
         _dyr.crear_tabla(con)
         _mtto.crear_tabla(con)
         _dispo.crear_tabla(con)
+        import vistas_monitoreo as _vm                                    # cliente base de cada unidad (Monitoreo)
+        _vm.crear_tabla(con)
         # viajes con varias paradas (La Comer: tiendas · Dliver: destinos)
         con.execute("CREATE TABLE IF NOT EXISTS paradas (id INTEGER PRIMARY KEY AUTOINCREMENT, viaje_id INTEGER, "
                     "orden INTEGER, lugar TEXT, cita TEXT, entrada TEXT, salida TEXT, notas TEXT, modificado TEXT)")
@@ -211,14 +221,39 @@ def preparar_tipos(df):
 
 
 # ---------------------------------------------------------- viajes
-def leer_viajes(desde, hasta):
+import threading
+
+_MEMORIA_VIAJES = {"llave": None, "df": None, "fechas": None}
+_CANDADO_VIAJES = threading.Lock()
+
+
+def huella_viajes():
+    """Llave barata que cambia cuando cambia cualquier viaje (aunque lo cambie otra computadora o la nube)."""
     with conexion() as con:
-        df = pd.read_sql_query(
-            "SELECT * FROM viajes WHERE fecha_plan BETWEEN ? AND ? "
-            "ORDER BY fecha_plan, cita_carga, id",
-            con, params=[str(desde), str(hasta)],
-        )
-    return preparar_tipos(df)
+        h = con.execute("SELECT COUNT(*), MAX(id), MAX(modificado), TOTAL(finalizado), TOTAL(cancelado) "
+                        "FROM viajes").fetchone()
+    return (_VERSION[0],) + tuple(h)
+
+
+def _todos_los_viajes():
+    """TODOS los viajes ya preparados. Se leen una sola vez y se comparten entre todos los usuarios
+    hasta que algo cambie (antes cada clic los volvia a leer ~10 veces)."""
+    llave = huella_viajes()
+    with _CANDADO_VIAJES:
+        if _MEMORIA_VIAJES["llave"] != llave:
+            with conexion() as con:
+                df = pd.read_sql_query("SELECT * FROM viajes ORDER BY fecha_plan, cita_carga, id", con)
+            _MEMORIA_VIAJES["fechas"] = df["fecha_plan"].where(df["fecha_plan"].notna(), "").astype(str)
+            _MEMORIA_VIAJES["df"] = preparar_tipos(df)
+            _MEMORIA_VIAJES["llave"] = llave
+        return _MEMORIA_VIAJES["df"], _MEMORIA_VIAJES["fechas"], llave
+
+
+def leer_viajes(desde, hasta):
+    """Igual que antes (WHERE fecha_plan BETWEEN desde AND hasta), pero desde la memoria compartida."""
+    df, fechas, _ = _todos_los_viajes()
+    m = (fechas >= str(desde)) & (fechas <= str(hasta))
+    return df[m].reset_index(drop=True).copy()
 
 
 def insertar_viaje(valores, dia):
@@ -446,10 +481,10 @@ def guardar_posiciones(lista):
                     con.execute("INSERT OR REPLACE INTO pos_referencia VALUES (?, ?, ?, ?)",
                                 [p["alias"], la, lo, p["fecha"] or ahora])
             con.execute(
-                "INSERT OR REPLACE INTO posiciones (alias, fecha, ignicion, velocidad, latitud, longitud, actualizado, ubicacion) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO posiciones (alias, fecha, ignicion, velocidad, latitud, longitud, actualizado, ubicacion, "
+                "temperatura) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [p["alias"], p["fecha"], p["ignicion"], p["velocidad"], p["latitud"], p["longitud"], ahora,
-                 p.get("ubicacion") or None],
+                 p.get("ubicacion") or None, p.get("temperatura") or None],
             )
     guardar_meta("ultima_consulta", ahora)
 
@@ -603,15 +638,17 @@ def leer_monitoreo_manual(horas=None):
     horas = getattr(cfg, "MON_ESTATUS_MANUAL_HORAS", 12) if horas is None else horas
     limite = datetime.now() - timedelta(hours=horas)
     with conexion() as con:
-        filas = con.execute("SELECT eco, texto, estatus1, estatus2, estatus_actualizado FROM monitoreo_obs").fetchall()
+        filas = con.execute("SELECT eco, texto, estatus1, estatus2, estatus_actualizado, t_ok, asignacion, camara "
+                            "FROM monitoreo_obs").fetchall()
     salida = {}
-    for eco, texto, e1, e2, cuando in filas:
+    for eco, texto, e1, e2, cuando, t_ok, asig, cam in filas:
         try:
             vigente = bool(cuando) and datetime.strptime(cuando, "%Y-%m-%d %H:%M:%S") >= limite
         except ValueError:
             vigente = False
         salida[str(eco)] = {"texto": texto or "", "estatus1": e1 if vigente else None,
-                            "estatus2": e2 if vigente else None}
+                            "estatus2": e2 if vigente else None,
+                            "t_ok": t_ok or "", "asignacion": asig or "", "camara": cam or ""}
     return salida
 
 
@@ -620,30 +657,37 @@ def leer_observaciones():
 
 
 def guardar_monitoreo(cambios):
-    """cambios: {eco: {'texto': ..., 'estatus1': ..., 'estatus2': ...}} (solo las llaves que cambiaron).
-    Texto vacio = borra la observacion · estatus None = vuelve al automatico."""
+    """cambios: {eco: {'texto': ..., 'estatus1': ..., 'estatus2': ..., 't_ok', 'asignacion', 'camara'}}
+    (solo las llaves que cambiaron). Texto vacio = se borra · estatus None = vuelve al automatico."""
     ahora = AHORA_TXT()
+    extras = ("t_ok", "asignacion", "camara")
     with conexion() as con:
         for eco, c in cambios.items():
-            f = con.execute("SELECT texto, estatus1, estatus2 FROM monitoreo_obs WHERE eco = ?", [str(eco)]).fetchone()
-            texto, e1, e2 = f if f else (None, None, None)
+            f = con.execute("SELECT texto, estatus1, estatus2, t_ok, asignacion, camara FROM monitoreo_obs WHERE eco = ?",
+                            [str(eco)]).fetchone()
+            texto, e1, e2, *ex = f if f else (None, None, None, None, None, None)
+            ex = dict(zip(extras, ex))
             if "texto" in c:
                 texto = (c["texto"] or "").strip() or None
             if "estatus1" in c:
                 e1 = c["estatus1"] or None
             if "estatus2" in c:
                 e2 = c["estatus2"] or None
-            if not (texto or e1 or e2):
+            for k in extras:
+                if k in c:
+                    ex[k] = (str(c[k] or "")).strip() or None
+            if not (texto or e1 or e2 or any(ex.values())):
                 con.execute("DELETE FROM monitoreo_obs WHERE eco = ?", [str(eco)])
                 continue
             cuando = ahora if ("estatus1" in c or "estatus2" in c) else None
             if f:
-                con.execute("UPDATE monitoreo_obs SET texto=?, estatus1=?, estatus2=?, actualizado=?, "
-                            "estatus_actualizado=COALESCE(?, estatus_actualizado) WHERE eco=?",
-                            [texto, e1, e2, ahora, cuando, str(eco)])
+                con.execute("UPDATE monitoreo_obs SET texto=?, estatus1=?, estatus2=?, t_ok=?, asignacion=?, camara=?, "
+                            "actualizado=?, estatus_actualizado=COALESCE(?, estatus_actualizado) WHERE eco=?",
+                            [texto, e1, e2, ex["t_ok"], ex["asignacion"], ex["camara"], ahora, cuando, str(eco)])
             else:
-                con.execute("INSERT INTO monitoreo_obs (eco, texto, estatus1, estatus2, actualizado, estatus_actualizado) "
-                            "VALUES (?, ?, ?, ?, ?, ?)", [str(eco), texto, e1, e2, ahora, cuando])
+                con.execute("INSERT INTO monitoreo_obs (eco, texto, estatus1, estatus2, t_ok, asignacion, camara, actualizado, "
+                            "estatus_actualizado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            [str(eco), texto, e1, e2, ex["t_ok"], ex["asignacion"], ex["camara"], ahora, cuando])
 
 
 def guardar_observaciones(cambios):
