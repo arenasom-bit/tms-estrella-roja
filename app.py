@@ -14,12 +14,13 @@ import streamlit as st
 import os as _os_nube
 if _os_nube.path.abspath(__file__).replace("\\", "/").startswith("/mount/src/"):
     st.set_page_config(page_title="TMS · Estrella Roja", page_icon="🚛")
-    st.title("🚛 El TMS se cambió de lugar")
-    st.error("Esta página ya no se usa.")
-    st.markdown("El TMS de Estrella Roja ahora está en el **servidor de la empresa**:\n\n"
-                "### http://er-vm-torrecont.estrellaroja.com.mx:8501\n\n"
-                "Entra desde la red de la empresa o desde el escritorio remoto. "
+    st.title("🚛 ¡Nos mudamos!")
+    st.error("Esta página del TMS ya no se usa.")
+    st.markdown("El TMS de Estrella Roja ahora está en el **servidor de la empresa**. Entra aquí:\n\n"
+                "### 👉 [http://er-vm-torrecont.estrellaroja.com.mx:8501/](http://er-vm-torrecont.estrellaroja.com.mx:8501/)\n\n"
+                "Ábrela desde la red de la empresa o desde el escritorio remoto. "
                 "Si no tienes acceso, pídeselo a Torre de Control.")
+    st.link_button("Ir al TMS nuevo", "http://er-vm-torrecont.estrellaroja.com.mx:8501/", type="primary")
     st.stop()
 
 import importlib as _importlib
