@@ -151,7 +151,7 @@ PESTANAS = {
 }
 
 PERMISOS = {
-    "ATC":   {"pestanas": ["plan", "nuevo", "cat", "exp"], "agregar_borrar": True,  "editar": True,  "zam": True, "monitoreo_editar": False},
+    "ATC":   {"pestanas": ["plan", "nuevo", "est", "cat", "exp"], "agregar_borrar": True,  "editar": True,  "zam": True, "monitoreo_editar": False},
     "OPS":   {"pestanas": ["plan", "dyr", "cat", "exp"],   "agregar_borrar": False, "editar": True,  "zam": True, "monitoreo_editar": False},
     "TC":    {"pestanas": ["plan", "mon", "exp"],                 "agregar_borrar": False, "editar": True,  "zam": False, "monitoreo_editar": True},
     # SUPER TC: no monitorea; manda los Estatus a clientes, levanta Operativos y descarga plan / monitoreos.

@@ -1915,6 +1915,10 @@ if "est" in T and _abierta("est"):
                "Si el VIAJE es un pedido, folio de cliente o # viaje del plan de carga, ORIGEN, DESTINO y CITAS se llenan solos "
                "(si escribes encima, manda lo tuyo; si lo borras, vuelve lo automático). "
                "Abajo está la vista limpia para tomarle captura y mandarla al cliente.")
+    puede_est = es_master or rol == "SUPER TC"          # ATC lo ve, pero solo SUPER TC y MASTER lo editan
+    if not puede_est:
+        st.info("🔒 Solo consulta: los estatus los capturan **SUPER TC** y **MASTER**. "
+                "Puedes ver la tabla y abrir la vista para captura.")
     nombres = list(ec.PLANTILLAS)
     plantilla = st.selectbox("Cliente", nombres, key="est_cliente",
                              index=nombres.index("PEPSICO DEDICADO") if "PEPSICO DEDICADO" in nombres else 0)
@@ -1961,11 +1965,11 @@ if "est" in T and _abierta("est"):
         else:
             editado = st.data_editor(
               vista, key=f"est_{plantilla}_{sec.clave}_{ver_e}", hide_index=True, column_config=cc,
-              column_order=([] if conf_p.get("fijas") else ["quitar"]) + [c.clave for c in sec.columnas],
-              disabled=[c.clave for c in sec.columnas if c.modo == "auto"], num_rows="fixed",
+              column_order=([] if conf_p.get("fijas") or not puede_est else ["quitar"]) + [c.clave for c in sec.columnas],
+              disabled=True if not puede_est else [c.clave for c in sec.columnas if c.modo == "auto"], num_rows="fixed",
               height=min(38 + 35 * max(len(vista), 1), 900))
         secciones_df[sec.clave] = (mostrado, editado, autos, sec.columnas)
-        if not conf_p.get("fijas"):
+        if not conf_p.get("fijas") and puede_est:
             if st.button("➕ Agregar fila", key=f"est_mas_{plantilla}_{sec.clave}"):
                 if (st.session_state.get("est_pend") or {}).get("plantilla") == plantilla:
                     _guardar_estatus(plantilla, st.session_state.est_pend["secciones"], USR)   # no perder lo escrito
@@ -1974,14 +1978,14 @@ if "est" in T and _abierta("est"):
                 st.session_state.est_ver = ver_e + 1
                 st.rerun()
 
-    _c, _b, _n = _cambios_estatus(secciones_df)
+    _c, _b, _n = _cambios_estatus(secciones_df) if puede_est else ({}, [], 0)
     if _c or _b:
         st.session_state.est_pend = {"plantilla": plantilla, "secciones": secciones_df, "n": _n + len(_b)}
         st.caption(f"🟠 **{_n + len(_b)} dato(s) sin guardar**")
     elif (st.session_state.get("est_pend") or {}).get("plantilla") == plantilla:
         st.session_state.pop("est_pend", None)
     g1, g2, g3, _ = st.columns([1.3, 1.6, 1.8, 2])
-    if g1.button("💾 Guardar estatus", type="primary", key="est_guardar"):
+    if puede_est and g1.button("💾 Guardar estatus", type="primary", key="est_guardar"):
         n, b = _guardar_estatus(plantilla, secciones_df, USR)
         st.session_state.pop("est_pend", None)
         st.session_state.est_ver = ver_e + 1
