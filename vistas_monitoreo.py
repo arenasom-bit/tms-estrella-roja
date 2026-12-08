@@ -30,30 +30,30 @@ VISTAS = {
                + ["observaciones", "remolque_ubic", "remolque_hora", "camara", "cita_descarga", "para_descarga"]},
     "LA COMER": {"palabras": ["LA COMER", "CITY FRESKO"],
                  "columnas": _INI + ["remolque_1"] + _EST
-                 + ["temperatura", "observaciones", "paradas", "cita_carga", "para_carga"]},
+                 + ["observaciones", "paradas", "cita_carga", "para_carga"]},
     "COPPEL": {"palabras": ["COPPEL"],
                "columnas": _INI + ["origen", "destino", "remolque_1"] + _EST
-               + ["temperatura", "t_ok", "observaciones", "cita_carga", "para_carga", "cita_descarga", "para_descarga",
+               + ["observaciones", "cita_carga", "para_carga", "cita_descarga", "para_descarga",
                   "estadia"]},
     "KN (DDS)": {"palabras": ["DDS", "KN", "KUEHNE"],
                  "columnas": _INI + ["origen", "destino", "ruta", "ciudad_destino", "remolque_1"] + _EST
-                 + ["temperatura", "t_ok", "observaciones", "asignacion", "cita_carga", "para_carga", "salida_ruta"],
+                 + ["observaciones", "asignacion", "cita_carga", "para_carga", "salida_ruta"],
                  "titulos": {"observaciones": "COMENTARIOS"}},
     "PEPSICO / SABRITAS": {"palabras": ["PEPSICO", "SABRITAS"],
                            "columnas": _INI + ["origen", "destino", "ruta", "ciudad_destino", "remolque_1"] + _EST
-                           + ["temperatura", "t_ok", "observaciones", "cita_descarga", "para_descarga"]},
+                           + ["observaciones", "cita_descarga", "para_descarga"]},
     "BARCEL": {"palabras": ["BARCEL"],
                "columnas": _INI + ["origen", "destino", "ruta", "ciudad_destino", "remolque_1"] + _EST
-               + ["temperatura", "t_ok", "observaciones", "cita_descarga", "para_descarga"]},
+               + ["observaciones", "cita_descarga", "para_descarga"]},
     "BACHOCO / RYC": {"palabras": ["RYC", "BACHOCO"],
                       "columnas": _INI + ["origen", "destino", "ruta", "ciudad_destino", "remolque_1"] + _EST
-                      + ["t_ok", "observaciones", "cita_carga", "salida_ruta", "cita_descarga", "para_descarga"]},
+                      + ["observaciones", "cita_carga", "salida_ruta", "cita_descarga", "para_descarga"]},
     "SIGMA": {"palabras": ["SIGMA"],
               "columnas": _INI + ["cliente", "origen", "destino", "ruta", "ciudad_destino", "remolque_1"] + _EST
               + ["observaciones", "cita_descarga", "para_descarga"]},
     "THERMOS": {"palabras": ["THERMOS"],
                 "columnas": _INI + ["origen", "destino", "ciudad_destino", "remolque_1"] + _EST
-                + ["temperatura", "observaciones", "cita_carga", "para_carga", "cita_descarga", "para_descarga"]},
+                + ["observaciones", "cita_carga", "para_carga", "cita_descarga", "para_descarga"]},
     "PEMEX / TRATECSA": {"palabras": ["PEMEX", "TRATECSA"],
                          "columnas": _INI + ["origen", "ruta", "destino", "remolque_1", "sello_1", "sello_2"] + _EST
                          + ["observaciones", "cita_descarga", "para_descarga"],
@@ -63,7 +63,7 @@ VISTAS = {
                   + ["observaciones", "cita_descarga", "para_descarga"]},
     "SPOT": {"palabras": ["SPOT"],
              "columnas": _INI + ["cliente", "origen", "destino", "ciudad_destino", "remolque_1"] + _EST
-             + ["temperatura", "t_ok", "observaciones", "cita_carga", "para_carga", "cita_descarga", "para_descarga",
+             + ["observaciones", "cita_carga", "para_carga", "cita_descarga", "para_descarga",
                 "estadia"]},
 }
 
@@ -73,7 +73,7 @@ COLUMNAS_TODA = ["eco", "vista", "viaje", "estatus1", "estatus2", "operador", "t
                  "cita_carga", "para_carga", "cita_descarga", "para_descarga", "estadia", "observaciones"]
 
 # lo que TC captura a mano (ademas de ESTATUS 1 / 2 y OBSERVACIONES)
-EXTRAS = ["t_ok", "asignacion", "camara"]
+EXTRAS = ["asignacion", "camara"]          # (T OK/NOK y temperatura: no se usan)
 OPCIONES_T_OK = ["", "OK", "NOK"]
 OPCIONES_CAMARA = ["", "SINE", "FT VISION", "KAIBIIN", "AVOCADO"]
 
@@ -172,3 +172,25 @@ def compartida(nombre, llave, calcular):
             guardado = (llave, calcular())
             _MEMORIA[nombre] = guardado
         return guardado[1].copy()
+
+
+# ---------------------------------------------------------- encabezados para el Excel de descarga
+TITULOS = {"alerta": "ALERTA", "eco": "ECO", "vista": "HOJA", "viaje": "VIAJE", "nomina": "NÓMINA", "operador": "OPERADOR",
+           "telefono": "TELÉFONO", "cliente": "CLIENTE", "pedido": "PEDIDO", "origen": "ORIGEN", "destino": "DESTINO",
+           "ruta": "RUTA", "ciudad_destino": "CIUDAD DESTINO", "remolque_1": "REMOLQUE", "sello_1": "SELLO 1",
+           "sello_2": "SELLO 2", "estatus1": "ESTATUS 1", "estatus2": "ESTATUS 2", "ubicacion": "UBICACIÓN",
+           "reporto": "REPORTÓ", "velocidad": "VEL.", "ignicion": "IGNICIÓN", "detenida_desde": "DETENIDA DESDE",
+           "observaciones": "OBSERVACIONES", "asignacion": "ASIGNACIÓN", "camara": "CÁMARA", "paradas": "PARADAS",
+           "remolque_ubic": "UBICACIÓN REMOLQUE", "remolque_hora": "HORA REMOLQUE", "cita_carga": "CITA CARGA",
+           "para_carga": "PARA CARGA", "salida_ruta": "SALIDA A RUTA", "cita_descarga": "CITA DESCARGA",
+           "para_descarga": "PARA DESCARGA", "estadia": "ESTADÍA", "mapa": "MAPA"}
+
+
+def para_excel(tabla, hoja):
+    """La tabla de una hoja con sus columnas y encabezados, lista para Excel."""
+    cols = [c for c in dict.fromkeys(["alerta"] + columnas_de(hoja) + ["mapa"]) if c in tabla.columns]
+    t = tabla[cols].copy()
+    for c in t.columns:
+        if str(t[c].dtype).startswith("datetime"):
+            t[c] = t[c].dt.strftime("%d/%m/%Y %H:%M").fillna("")
+    return t.rename(columns={c: titulos_de(hoja).get(c, TITULOS.get(c, c.upper())) for c in cols})

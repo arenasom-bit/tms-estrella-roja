@@ -65,16 +65,6 @@ def _hijos(nodo, nombre):
     return [h for h in nodo if _nombre(h.tag) == nombre]
 
 
-def _temperatura(pos):
-    """Lectura del termo si el command la manda (cajas refrigeradas). '' si no viene o viene vacia ('|  |')."""
-    for h in pos.iter():
-        if "temp" in _nombre(h.tag).lower():
-            t = (h.text or "").replace("|", " ").strip()
-            if t and any(c.isdigit() for c in t):
-                return " ".join(t.split())
-    return ""
-
-
 def construir_xml(inicio, fin):
     f = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S")
     return f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -134,7 +124,6 @@ def leer_respuesta(xml_texto):
                 "ubicacion": next((_texto_hijo(pos, t) for t in ("location", "address", "description", "reference",
                                                                "geoReference", "place", "landmark")
                                    if _texto_hijo(pos, t)), ""),
-                "temperatura": _temperatura(pos),
             }
             if alias not in ultimas or fecha > ultimas[alias]["_dt"]:
                 ultimas[alias] = registro
@@ -165,6 +154,32 @@ def actualizar_en_bd():
     except Exception as e:
         bd.guardar_meta("ultimo_error", f"{datetime.now():%H:%M:%S} - {e}")
         raise
+
+
+_hilo = {"t": None, "intento": 0.0}
+_candado_hilo = threading.Lock()
+
+
+def actualizar_si_toca():
+    """Si ya toca (cada SEGUNDOS_ENTRE_CONSULTAS), consulta Omnitracs EN SEGUNDO PLANO: nadie se queda esperando
+    y aunque haya muchas pestañas abiertas se hace UNA sola consulta por minuto para todo el servidor."""
+    import time
+    if not (cfg.CONSULTAR_AUTOMATICAMENTE and credenciales_configuradas()):
+        return
+    if bd.segundos_desde_ultima_consulta() < cfg.SEGUNDOS_ENTRE_CONSULTAS - 2:
+        return
+    with _candado_hilo:
+        if (_hilo["t"] is not None and _hilo["t"].is_alive()) or time.time() - _hilo["intento"] < cfg.SEGUNDOS_ENTRE_CONSULTAS:
+            return                                   # ya va una consulta, o la ultima fallo hace menos de un minuto
+        _hilo["intento"] = time.time()
+
+        def _correr():
+            try:
+                actualizar_en_bd()
+            except Exception:
+                pass                                 # el error queda guardado en 'ultimo_error' y se muestra en pantalla
+        _hilo["t"] = threading.Thread(target=_correr, name="omnitracs", daemon=True)
+        _hilo["t"].start()
 
 
 def normalizar_alias(texto):

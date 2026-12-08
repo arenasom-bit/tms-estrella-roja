@@ -752,7 +752,7 @@ def aprender_link(lado, nombre, link):
 # ---------------------------------------------------------- usuarios y acceso
 # Los usuarios MASTER (los unicos que crean usuarios). Las contrasenas NO estan en el codigo: solo su huella (hash).
 USUARIOS_MASTER = [('JLMAR', 'Jose Luis Mar Sierra', 'pbkdf2$200000$466e55827687abe0c0f2a921607d3d6e$e44c39775fce50c07fad98910f884ad8002cf002c826e2a677bd4dfc34f59209'), ('OAARE', 'Omar Ali Arenas', 'pbkdf2$200000$246b2ec12ad9d1901498c544bf479839$4675fb9590dcb4404aea17a6e96ed351ca15fed8baef4acb150ad8793e2dddbc')]
-PERFILES_CREABLES = ["TC", "OPS", "ATC", "TODOS", "ADF", "MTTO", "JEFE OPS", "MASTER"]   # MASTER crea cualquiera (y otros MASTER)
+PERFILES_CREABLES = ["TC", "SUPER TC", "OPS", "ATC", "TODOS", "ADF", "MTTO", "JEFE OPS", "MASTER"]   # MASTER crea cualquiera (y otros MASTER)
 CREA_JEFE_OPS = ["OPS"]                       # JEFE OPS solo puede dar de alta usuarios OPS
 
 

@@ -68,7 +68,7 @@ COLUMNAS = [
 TIPO_POR_CLAVE = {c.clave: c.tipo for c in COLUMNAS}
 TITULO_POR_CLAVE = {c.clave: c.titulo for c in COLUMNAS}
 
-ROLES = ["TODOS", "OPS", "ATC", "TC", "ADF", "MTTO", "JEFE OPS"]   # ADF = Admin de Flota · MTTO = Mantenimiento
+ROLES = ["TODOS", "OPS", "ATC", "TC", "SUPER TC", "ADF", "MTTO", "JEFE OPS"]   # ADF = Admin de Flota · MTTO = Mantenimiento
                                                                  # JEFE OPS = Disponibilidad de la flota (crea usuarios OPS)
 
 # Estados posibles de una unidad
@@ -146,14 +146,18 @@ PESTANAS = {
     "dispo": "🟢 Disponibilidad",          # Control de disponibilidad de la flota (lo llena JEFE OPS)
     "usr": "👥 Usuarios OPS",              # JEFE OPS da de alta usuarios OPS
     "cat": "📚 Catálogos",
-    "exp": "📤 Exportar CSV",
+    "exp": "📤 Exportar / Descargar",
     "seg": "🔐 Usuarios y bitácora",      # solo usuarios MASTER
 }
 
 PERMISOS = {
     "ATC":   {"pestanas": ["plan", "nuevo", "mon", "cat", "exp"], "agregar_borrar": True,  "editar": True,  "zam": True, "monitoreo_editar": False},
     "OPS":   {"pestanas": ["plan", "mon", "dyr", "cat", "exp"],   "agregar_borrar": False, "editar": True,  "zam": True, "monitoreo_editar": False},
-    "TC":    {"pestanas": ["plan", "mon", "est", "op", "exp"],                 "agregar_borrar": False, "editar": True,  "zam": False, "monitoreo_editar": True},
+    "TC":    {"pestanas": ["plan", "mon", "exp"],                 "agregar_borrar": False, "editar": True,  "zam": False, "monitoreo_editar": True},
+    # SUPER TC: no monitorea; manda los Estatus a clientes, levanta Operativos y descarga plan / monitoreos.
+    # Puede ponerse en modo TC (barra de la izquierda) cuando necesite monitorear.
+    "SUPER TC": {"pestanas": ["plan", "est", "op", "exp"], "agregar_borrar": False, "editar": False, "zam": False,
+                 "monitoreo_editar": False},
     "TODOS": {"pestanas": ["plan", "exp"],                        "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
     "ADF":   {"pestanas": ["flota"],                              "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
     "MTTO":  {"pestanas": ["mtto"],                               "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},

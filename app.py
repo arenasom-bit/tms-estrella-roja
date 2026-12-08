@@ -218,10 +218,15 @@ es_master = USR["perfil"] == "MASTER"
 if es_master:
     rol = st.sidebar.selectbox("Trabajar como", ROLES, help="Como usuario MASTER puedes ver el TMS con cualquier perfil. "
                                "Todo lo que hagas queda en la bitácora con tu nombre.")
+elif USR["perfil"] == "SUPER TC":
+    rol = st.sidebar.radio("Trabajar como", ["SUPER TC", "TC"], horizontal=True, key="modo_super_tc",
+                           help="SUPER TC: Plan, Estatus clientes, Operativos y descargas. "
+                                "TC: entra al Monitoreo cuando necesites monitorear.")
 else:
     rol = USR["perfil"]
 USR["actuando_como"] = rol
-st.sidebar.write(f"👤 **{USR['nombre']}**  \n{USR['usuario']} · {'MASTER' if es_master else rol}")
+st.sidebar.write(f"👤 **{USR['nombre']}**  \n{USR['usuario']} · {'MASTER' if es_master else USR['perfil']}"
+                 + (f" (modo {rol})" if not es_master and rol != USR["perfil"] else ""))
 if st.sidebar.button("Cerrar sesión"):
     bd.bitacora(USR, "LOGOUT", "", "Cierre de sesión")
     del st.session_state["usuario"]
@@ -288,7 +293,7 @@ def una_por_eco(pos):
 
 
 def claves_visibles(rol):
-    if rol in ("TODOS", "JEFE OPS"):
+    if rol in ("TODOS", "JEFE OPS", "SUPER TC"):
         return [c.clave for c in COLUMNAS]
     return [c.clave for c in COLUMNAS if c.rol == rol or c.clave in CONTEXTO]
 
@@ -304,6 +309,13 @@ def con_usados(opciones, serie):
     """Agrega a la lista los valores que ya existen en los datos aunque no esten en el catalogo."""
     extra = [x for x in serie.dropna().unique() if x and x not in opciones]
     return list(opciones) + extra
+
+
+def tabla_a_excel(df):
+    import io
+    buf = io.BytesIO()
+    df.to_excel(buf, index=False, sheet_name="Monitoreo")
+    return buf.getvalue()
 
 
 def config_columnas(visibles, df, opciones=None):
@@ -535,13 +547,22 @@ if st.session_state.get("mensaje"):
     st.success(st.session_state.pop("mensaje"), icon="🚛")
 
 # ------------------------------------------------------------------ pestañas (cada perfil ve solo las suyas)
-claves_tabs = (perm["pestanas"] + [k for k in ("dyr", "dispo") if es_master and k not in perm["pestanas"]]
+claves_tabs = (perm["pestanas"] + [k for k in ("est", "op", "dyr", "dispo") if es_master and k not in perm["pestanas"]]
                + (["seg"] if es_master else []))
 try:                                     # key: la pagina recuerda en que pestaña estabas (tras guardar, avisos, etc.)
     _pestanas = st.tabs([PESTANAS[k] for k in claves_tabs], key=f"pestanas_{rol}", on_change="rerun")
 except TypeError:                        # Streamlit viejo (sin key en tabs)
     _pestanas = st.tabs([PESTANAS[k] for k in claves_tabs])
 T = dict(zip(claves_tabs, _pestanas))
+
+
+def _abierta(k):
+    """Solo se dibuja la pestaña que el usuario tiene abierta (Streamlit >= 1.5x). Antes, cada clic recalculaba TODAS
+    las pestañas aunque no se vieran: con 4 pestañas del navegador abiertas eso se multiplicaba."""
+    return getattr(T[k], "open", None) is not False
+
+
+omnitracs.actualizar_si_toca()               # posiciones al día aunque nadie tenga abierto el Monitoreo
 _tab_actual = st.session_state.get(f"pestanas_{rol}") or PESTANAS[claves_tabs[0]]
 _tab_anterior = st.session_state.get("tab_anterior")
 if _tab_anterior and _tab_anterior != _tab_actual:            # cambio de pestaña: ¿dejo algo sin guardar?
@@ -711,7 +732,72 @@ def autoguardado():
 
 
 # ================================================================== PLAN DEL DÍA
-if "plan" in T:
+PERIODOS = ["📅 Día", "🗓️ 3 semanas", "🗓️ Mes"]
+
+
+def rango_periodo(dia, periodo):
+    """3 semanas = la anterior, la actual y la siguiente (lunes a domingo) · Mes = el mes del día elegido."""
+    if periodo == PERIODOS[1]:
+        lunes = dia - timedelta(days=dia.weekday())
+        return lunes - timedelta(days=7), lunes + timedelta(days=13)
+    ini = dia.replace(day=1)
+    fin = (ini + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    return ini, fin
+
+
+def vista_periodo(dia, periodo, tipo_sel):
+    """Plan de carga de varias semanas o del mes: resumen por día y la tabla completa (solo consulta)."""
+    desde, hasta = rango_periodo(dia, periodo)
+    df = calculos.todos_calculados()
+    df = df[(df["fecha_plan"] >= str(desde)) & (df["fecha_plan"] <= str(hasta))]
+    if tipo_sel != "(Todos)":
+        df = df[df["tipo_operacion"] == tipo_sel]
+    df = df.sort_values(["fecha_plan", "cita_carga", "id"]).reset_index(drop=True)
+    titulo_tipo = "" if tipo_sel == "(Todos)" else f"  ·  {tipo_sel}"
+    st.subheader(f"Plan de carga del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}{titulo_tipo}")
+    st.caption("Vista de consulta. Para capturar o corregir un viaje, regresa a **📅 Día** y elige su fecha "
+               "en *Día del plan* (barra de la izquierda).")
+    if df.empty:
+        st.info("No hay viajes en estas fechas.")
+        return
+    cerr = df["estatus"].isin(ESTATUS_CERRADOS)
+    k = st.columns(5)
+    k[0].metric("Viajes", len(df))
+    k[1].metric("✅ Finalizados", int(df["finalizado"].fillna(False).astype(bool).sum()))
+    k[2].metric("❌ Cancelados", int(df["cancelado"].fillna(False).astype(bool).sum()))
+    k[3].metric("Abiertos", int((~cerr).sum()))
+    k[4].metric("Unidades usadas", int(df["eco"].dropna().astype(str).str.strip().replace("", None).dropna().nunique()))
+    # calendario: viajes por día y tipo de operación
+    dias = pd.date_range(desde, hasta)
+    dsem = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+    etiqueta = lambda d: f"{dsem[d.weekday()]} {d:%d/%m}"
+    cal = (df.assign(_d=pd.to_datetime(df["fecha_plan"]).map(etiqueta),
+                     _t=df["tipo_operacion"].fillna("(sin tipo)"))
+           .pivot_table(index="_t", columns="_d", values="id", aggfunc="count", fill_value=0))
+    cal = cal.reindex(columns=[etiqueta(d) for d in dias], fill_value=0)
+    cal.loc["TOTAL"] = cal.sum()
+    cal.insert(0, "TOTAL", cal.sum(axis=1))
+    cal.index.name = "TIPO DE OPERACIÓN"
+    st.markdown("**Viajes por día**")
+    st.dataframe(cal, height=min(38 * (len(cal) + 1), 420))
+    visibles = ["fecha_plan"] + claves_visibles(rol)
+    st.markdown(f"**Todos los viajes ({len(df)})**")
+    st.dataframe(df, column_order=visibles, column_config=config_columnas(visibles, df), hide_index=True, height=520)
+    salida = df[[c for c in visibles if c in df.columns]].rename(columns={**TITULO_POR_CLAVE, "fecha_plan": "DÍA PLAN"})
+    st.download_button("⬇️ Descargar este periodo (Excel)", lambda: tabla_a_excel(salida),
+                       file_name=f"plan_carga_{desde}_a_{hasta}.xlsx", type="primary",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       on_click=bd.bitacora, args=(USR, "DESCARGA_PLAN", f"{desde} a {hasta}", f"{len(df)} viajes"))
+
+
+periodo = PERIODOS[0]
+if "plan" in T and _abierta("plan"):
+  with T["plan"]:
+    periodo = st.radio("Periodo del plan", PERIODOS, horizontal=True, key="plan_periodo", label_visibility="collapsed")
+    if periodo != PERIODOS[0]:
+        vista_periodo(dia, periodo, tipo_sel)
+
+if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
   with T["plan"]:
     titulo_tipo = "" if tipo_sel == "(Todos)" else f"  ·  {tipo_sel}"
     st.subheader(f"Plan de carga del {dia:%d/%m/%Y}  ·  vista: {rol}{titulo_tipo}")
@@ -809,7 +895,8 @@ if "plan" in T:
                    "Las demás columnas son de consulta; las que tienen 🔒 se calculan solas.")
     else:
         st.info("🔒 Perfil de solo consulta: aquí puedes ver el plan y exportarlo, pero no modificarlo. "
-                "Para capturar, entra con el perfil que te corresponde (ATC, OPS o TC).")
+                "Para capturar, entra con el perfil que te corresponde (ATC, OPS o TC)."
+                + ("  \nComo **SUPER TC** puedes cambiar a modo **TC** en la barra de la izquierda." if rol == "SUPER TC" else ""))
 
     # filtro rapido: "lo que me toca"
     df_tab = df
@@ -999,7 +1086,7 @@ def ventana_mantenimiento():
         st.rerun()
 
 
-if "plan" in T and st.session_state.get("mtto_dialogo") and abrir_dialogo():
+if "plan" in T and _abierta("plan") and st.session_state.get("mtto_dialogo") and abrir_dialogo():
     ventana_mantenimiento()
 if st.session_state.get("plan_errores"):
     st.error("**No se guardó nada.** Corrige estas asignaciones:\n\n" + "\n".join(f"- {e}" for e in st.session_state.pop("plan_errores")))
@@ -1011,7 +1098,7 @@ def _link_automatico(lado, clave_lugar, clave_link):
     st.session_state[clave_link] = bd.link_conocido(lado, st.session_state.get(clave_lugar)) or ""
 
 
-if "nuevo" in T:
+if "nuevo" in T and _abierta("nuevo"):
   with T["nuevo"]:
     st.subheader("Capturar un pedido nuevo")
     st.caption("Captura solo los datos del pedido. Al generarlo queda en el **Plan del día** para que OPS asigne "
@@ -1407,13 +1494,6 @@ def dibujar_mapa(d, con_alias):
     st.pydeck_chart(pdk.Deck(layers=capas, initial_view_state=vista, map_style="light", tooltip={"text": "{tip}"}))
 
 
-def tabla_a_excel(df):
-    import io
-    buf = io.BytesIO()
-    df.to_excel(buf, index=False, sheet_name="Monitoreo")
-    return buf.getvalue()
-
-
 def _refrescar_monitoreo():
     """Vuelve a dibujar el Monitoreo (solo el fragmento si se puede; si no, toda la pantalla)."""
     try:
@@ -1539,12 +1619,7 @@ def panel_por_confirmar(tipo_sel, puede_editar):
 
 @st.fragment(run_every=cfg.SEGUNDOS_ENTRE_CONSULTAS)
 def panel_monitoreo(dia, tipo_sel, puede_editar):
-    if (cfg.CONSULTAR_AUTOMATICAMENTE and omnitracs.credenciales_configuradas()
-            and bd.segundos_desde_ultima_consulta() >= cfg.SEGUNDOS_ENTRE_CONSULTAS - 2):
-        try:
-            omnitracs.actualizar_en_bd()
-        except Exception:
-            pass  # el error queda guardado y se muestra abajo
+    omnitracs.actualizar_si_toca()           # en segundo plano: una sola consulta por minuto para todos
 
     if not omnitracs.credenciales_configuradas():
         st.warning("📡 Omnitracs no está conectado: las posiciones no se actualizan. "
@@ -1725,15 +1800,15 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
                     _refrescar_monitoreo()
         gc2 = gc2 if puede_editar else st.container()
         gc2.download_button("⬇️ Descargar esta vista (Excel)",
-                            tabla_a_excel(datos[orden].rename(columns=str.upper)),
+                            lambda d=datos, h=hoja: tabla_a_excel(vm.para_excel(d, h)),      # se arma solo al dar clic
                             file_name=f"monitoreo_{datetime.now():%Y%m%d_%H%M}.xlsx",
                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
         mapa = datos.copy()
         mapa["color"] = mapa["_prio"].map(COLOR_MAPA)
-        mapa["tip"] = (mapa["alias"].fillna(mapa["eco"]).astype(str) + "\n" + mapa["estatus1"] + " · " + mapa["estatus2"]
-                       + "\n" + mapa["operador"].fillna("").astype(str) + "\n→ " + mapa["destino"].fillna("").astype(str)
-                       + "\n" + mapa["alerta"])
+        _s = lambda c: mapa[c].fillna("").astype(object).astype(str)
+        mapa["tip"] = (mapa["alias"].fillna(mapa["eco"]).astype(object).astype(str) + "\n" + _s("estatus1") + " · "
+                       + _s("estatus2") + "\n" + _s("operador") + "\n→ " + _s("destino") + "\n" + _s("alerta"))
         mapa["alias"] = mapa["alias"].fillna(mapa["eco"])
         st.caption("🗺️ Mapa: 🔴 alerta roja · 🟠 alerta naranja · 🟢 en tiempo · ⚪ sin viaje")
         con_alias = st.checkbox("Mostrar alias en el mapa", value=True, key="alias_mapa",
@@ -1772,7 +1847,7 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
         a5.metric("Fuera de catálogo", len(fuera))
 
 
-if "mon" in T:
+if "mon" in T and _abierta("mon"):
   with T["mon"]:
     st.subheader("Monitoreo de unidades" + ("" if tipo_sel == "(Todos)" else f"  ·  {tipo_sel}"))
     if tipo_sel != "(Todos)":
@@ -1831,7 +1906,7 @@ def _guardar_estatus(plantilla, secciones_df, quien, automatico=False):
     return len(cambios), len(borrar)
 
 
-if "est" in T:
+if "est" in T and _abierta("est"):
   with T["est"]:
     st.subheader("Estatus para clientes")
     st.caption("Escoge el cliente, captura **ECO, VIAJE, STATUS y COMENTARIO** y guarda. "
@@ -1946,12 +2021,7 @@ def _op_datos():
 @st.fragment(run_every=cfg.SEGUNDOS_ENTRE_CONSULTAS)
 def panel_operativo(eco, remolque):
     """Mapa del tracto y la caja + ligas para compartir. Se actualiza solo cada minuto."""
-    if (cfg.CONSULTAR_AUTOMATICAMENTE and omnitracs.credenciales_configuradas()
-            and bd.segundos_desde_ultima_consulta() >= cfg.SEGUNDOS_ENTRE_CONSULTAS - 2):
-        try:
-            omnitracs.actualizar_en_bd()
-        except Exception:
-            pass
+    omnitracs.actualizar_si_toca()           # en segundo plano: una sola consulta por minuto para todos
     pos = operativo.posiciones([eco])
     p_t = operativo.posicion_tracto(eco, pos)
     p_c = operativo.posicion_caja(remolque, pos) if remolque else None
@@ -1987,7 +2057,7 @@ def panel_operativo(eco, remolque):
             st.link_button("Abrir en Google Maps", p["liga"])
 
 
-if "op" in T:
+if "op" in T and _abierta("op"):
   with T["op"]:
     st.subheader("🚨 Levantar operativo")
     st.caption("Escoge el **ECO del tracto**: el reporte se llena solo con el catálogo, el plan de carga, ZAM y Omnitracs. "
@@ -2061,7 +2131,7 @@ def _excel_catalogos(con_datos, version):
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
-if "cat" in T:
+if "cat" in T and _abierta("cat"):
   with T["cat"]:
     st.subheader("Catálogos")
     st.caption("Se llenan una vez y ahorran mucho tecleo: aparecen como listas desplegables en el plan.")
@@ -2268,7 +2338,7 @@ if "cat" in T:
 
 # ================================================================== EXPORTAR
 # ================================================================== DYR: devoluciones y rechazos (OPS y MASTER)
-if "dyr" in T:
+if "dyr" in T and _abierta("dyr"):
   with T["dyr"]:
     st.subheader("↩️ DYR · Devoluciones y rechazos")
     st.caption("OPS escribe el **FOLIO CLIENTE** y los datos de la devolución; lo **formulado** (ECO, remolque, operador, "
@@ -2413,14 +2483,14 @@ def panel_flota(perfil):
         dibujar_mapa(mp, st.checkbox("Mostrar ECO en el mapa", value=True, key=f"flota_alias_{perfil}_{tipo_f}"))
 
 
-if "flota" in T:
+if "flota" in T and _abierta("flota"):
   with T["flota"]:
     st.subheader("🚛 Flota · Admin de Flota")
     st.caption("Dónde está cada tracto y caja, hace cuánto actualiza, su último operador (con teléfono) y su último cliente. "
                "Aquí se cambian **placas** y la **situación**: OPERANDO (disponible), CORRALÓN, SINIESTRO o INACTIVA.")
     panel_flota("ADF" if not es_master or rol == "ADF" else "MASTER")
 
-if "mtto" in T:
+if "mtto" in T and _abierta("mtto"):
   with T["mtto"]:
     st.subheader("🔧 Mantenimiento")
     st.caption("Pasa unidades y cajas de **TALLER a OPERANDO** y programa mantenimientos. Cuando OPS asigne una unidad o "
@@ -2464,7 +2534,7 @@ if "mtto" in T:
             st.rerun()
 
 
-if "exp" in T:
+if "exp" in T and _abierta("exp"):
   with T["exp"]:
     st.subheader("Exportar a CSV")
     rango = st.date_input("¿Qué días quieres?", value=(dia, dia), format="DD/MM/YYYY")
@@ -2493,8 +2563,32 @@ if "exp" in T:
     else:
         st.info("Elige la fecha final del rango.")
 
+    if es_master or rol in ("SUPER TC", "TC"):
+        st.divider()
+        st.subheader("⬇️ Descargar monitoreo")
+        st.caption("Un archivo de Excel con una pestaña por hoja de cliente, con las mismas columnas que en 📍 Monitoreo "
+                   "y la última posición de Omnitracs.")
+        hojas_d = [vm.TODA] + list(vm.VISTAS) + [vm.SIN_CLIENTE]
+        sel_h = st.multiselect("Hojas", hojas_d, default=[vm.TODA], key="exp_mon_hojas")
+        if st.button("📄 Preparar archivo", key="exp_mon_preparar", disabled=not sel_h):
+            if bd.leer_posiciones().empty:
+                st.warning("Todavía no hay posiciones de Omnitracs guardadas.")
+            else:
+                import io
+                buf = io.BytesIO()
+                with pd.ExcelWriter(buf) as xw:
+                    for h in sel_h:
+                        vm.para_excel(armar_monitoreo(dia, h), h).to_excel(
+                            xw, index=False, sheet_name=h.replace("/", "-").replace("🚚 ", "")[:31])
+                st.session_state.exp_mon = (buf.getvalue(), f"monitoreo_{datetime.now():%Y%m%d_%H%M}.xlsx")
+        if st.session_state.get("exp_mon"):
+            datos_x, nombre_x = st.session_state.exp_mon
+            st.download_button("⬇️ Descargar monitoreo (Excel)", datos_x, file_name=nombre_x, type="primary",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               on_click=bd.bitacora, args=(USR, "DESCARGA_MONITOREO", nombre_x, ", ".join(sel_h)))
+
 # ================================================================== DISPONIBILIDAD (lo captura JEFE OPS)
-if "dispo" in T:
+if "dispo" in T and _abierta("dispo"):
   with T["dispo"]:
     st.subheader("🟢 Control de disponibilidad de la flota")
     puede_dispo = es_master or perm["dispo_editar"]
@@ -2611,7 +2705,7 @@ if "dispo" in T:
                 st.warning(a_)
 
 # ================================================================== USUARIOS OPS (JEFE OPS)
-if "usr" in T:
+if "usr" in T and _abierta("usr"):
   with T["usr"]:
     st.subheader("👥 Usuarios OPS")
     st.caption("Como **Jefe Ops** puedes dar de alta usuarios con perfil **OPS** (asignan unidad y operador). "
@@ -2637,7 +2731,7 @@ if "usr" in T:
                  hide_index=True)
 
 # ================================================================== USUARIOS Y BITÁCORA (solo MASTER)
-if "seg" in T and es_master:        # doble candado: la pestaña solo existe para MASTER y se revisa otra vez aquí
+if "seg" in T and _abierta("seg") and es_master:        # doble candado: la pestaña solo existe para MASTER y se revisa otra vez aquí
   with T["seg"]:
     st.subheader("Usuarios y bitácora")
     sub_u, sub_b, sub_r = st.tabs(["👥 Usuarios", "🧾 Bitácora (quién hizo qué)", "💾 Respaldos"])
