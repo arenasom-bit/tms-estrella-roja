@@ -144,7 +144,7 @@ PESTANAS = {
     "flota": "🚛 Flota",                   # Admin de Flota
     "mtto": "🔧 Mantenimiento",
     "dispo": "🟢 Disponibilidad",          # Control de disponibilidad de la flota (lo llena JEFE OPS)
-    "usr": "👥 Usuarios OPS",              # JEFE OPS da de alta usuarios OPS
+    "usr": "👥 Crear usuarios",            # JEFE OPS, SUPER TC, MTTO y ADF dan de alta los de su area
     "cat": "📚 Catálogos",
     "exp": "📤 Exportar / Descargar",
     "seg": "🔐 Usuarios y bitácora",      # solo usuarios MASTER
@@ -156,11 +156,11 @@ PERMISOS = {
     "TC":    {"pestanas": ["plan", "mon", "exp"],                 "agregar_borrar": False, "editar": True,  "zam": False, "monitoreo_editar": True},
     # SUPER TC: no monitorea; manda los Estatus a clientes, levanta Operativos y descarga plan / monitoreos.
     # Puede ponerse en modo TC (barra de la izquierda) cuando necesite monitorear.
-    "SUPER TC": {"pestanas": ["plan", "est", "op", "exp"], "agregar_borrar": False, "editar": False, "zam": False,
+    "SUPER TC": {"pestanas": ["plan", "est", "op", "exp", "usr"], "agregar_borrar": False, "editar": False, "zam": False,
                  "monitoreo_editar": False},
     "TODOS": {"pestanas": ["plan", "exp"],                        "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
-    "ADF":   {"pestanas": ["flota"],                              "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
-    "MTTO":  {"pestanas": ["mtto"],                               "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
+    "ADF":   {"pestanas": ["flota", "usr"],                              "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
+    "MTTO":  {"pestanas": ["mtto", "usr"],                               "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
     # JEFE OPS: ve todo SOLO LECTURA; edita Disponibilidad y los catalogos de vehiculos y operadores; crea usuarios OPS
     "JEFE OPS": {"pestanas": ["dispo", "plan", "mon", "dyr", "cat", "exp", "usr"], "agregar_borrar": False, "editar": False,
                  "zam": False, "monitoreo_editar": False, "catalogos": ["unidades", "operadores"], "dispo_editar": True,

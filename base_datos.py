@@ -753,7 +753,12 @@ def aprender_link(lado, nombre, link):
 # Los usuarios MASTER (los unicos que crean usuarios). Las contrasenas NO estan en el codigo: solo su huella (hash).
 USUARIOS_MASTER = [('JLMAR', 'Jose Luis Mar Sierra', 'pbkdf2$200000$466e55827687abe0c0f2a921607d3d6e$e44c39775fce50c07fad98910f884ad8002cf002c826e2a677bd4dfc34f59209'), ('OAARE', 'Omar Ali Arenas', 'pbkdf2$200000$246b2ec12ad9d1901498c544bf479839$4675fb9590dcb4404aea17a6e96ed351ca15fed8baef4acb150ad8793e2dddbc')]
 PERFILES_CREABLES = ["TC", "SUPER TC", "OPS", "ATC", "TODOS", "ADF", "MTTO", "JEFE OPS", "MASTER"]   # MASTER crea cualquiera (y otros MASTER)
-CREA_JEFE_OPS = ["OPS"]                       # JEFE OPS solo puede dar de alta usuarios OPS
+# Quien puede dar de alta a quien (MASTER: cualquier perfil)
+CREA_POR_PERFIL = {"JEFE OPS": ["OPS", "JEFE OPS"], "SUPER TC": ["TC", "SUPER TC"], "MTTO": ["MTTO"], "ADF": ["ADF"]}
+
+
+def perfiles_que_crea(perfil):
+    return list(PERFILES_CREABLES) if perfil == "MASTER" else list(CREA_POR_PERFIL.get(perfil, []))
 
 
 def hash_pwd(pwd, sal=None, iteraciones=200_000):
@@ -815,14 +820,14 @@ def listar_usuarios():
 
 
 def crear_usuario(quien, usuario, nombre, pwd, perfil):
-    """MASTER crea cualquier perfil (incluso MASTER). JEFE OPS solo crea usuarios OPS. Devuelve (ok, mensaje)."""
+    """MASTER crea cualquier perfil; los demas solo los de CREA_POR_PERFIL. Devuelve (ok, mensaje)."""
     import re
     quien_perfil = quien.get("perfil") if isinstance(quien, dict) else None
-    if quien_perfil == "JEFE OPS":
-        if perfil not in CREA_JEFE_OPS:
-            return False, "Como JEFE OPS solo puedes crear usuarios con perfil OPS."
-    elif quien_perfil != "MASTER":
-        return False, "Solo un usuario MASTER (o JEFE OPS, para perfil OPS) puede crear usuarios."
+    permitidos = perfiles_que_crea(quien_perfil)
+    if not permitidos:
+        return False, "Tu perfil no puede crear usuarios."
+    if perfil not in permitidos:
+        return False, f"Como {quien_perfil} solo puedes crear usuarios con perfil {' o '.join(permitidos)}."
     usuario, nombre = (usuario or "").strip().upper(), (nombre or "").strip()
     if perfil not in PERFILES_CREABLES:
         return False, "Perfil no permitido. Elige " + ", ".join(PERFILES_CREABLES) + "."

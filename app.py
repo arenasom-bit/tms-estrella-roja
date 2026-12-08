@@ -749,7 +749,8 @@ def vista_periodo(dia, periodo, tipo_sel):
     """Plan de carga de varias semanas o del mes: resumen por día y la tabla completa (solo consulta)."""
     desde, hasta = rango_periodo(dia, periodo)
     df = calculos.todos_calculados()
-    df = df[(df["fecha_plan"] >= str(desde)) & (df["fecha_plan"] <= str(hasta))]
+    f_v = df["fecha_plan"].fillna("").astype(str)
+    df = df[(f_v >= str(desde)) & (f_v <= str(hasta))]
     if tipo_sel != "(Todos)":
         df = df[df["tipo_operacion"] == tipo_sel]
     df = df.sort_values(["fecha_plan", "cita_carga", "id"]).reset_index(drop=True)
@@ -2536,11 +2537,29 @@ if "mtto" in T and _abierta("mtto"):
 
 if "exp" in T and _abierta("exp"):
   with T["exp"]:
-    st.subheader("Exportar a CSV")
-    rango = st.date_input("¿Qué días quieres?", value=(dia, dia), format="DD/MM/YYYY")
+    st.subheader("Exportar plan de carga")
+    opciones_exp = ["Día elegido", "Mes del día elegido", f"Año completo {dia.year}", "Todo lo que hay", "Otras fechas"]
+    periodo_exp = st.radio("¿Qué quieres exportar?", opciones_exp, horizontal=True, key="exp_periodo",
+                           help="Solo cambia lo que se exporta aquí; no cambia la vista del Plan del día.")
+    if periodo_exp == opciones_exp[0]:
+        rango = (dia, dia)
+    elif periodo_exp == opciones_exp[1]:
+        rango = rango_periodo(dia, PERIODOS[2])
+    elif periodo_exp == opciones_exp[2]:
+        rango = (date(dia.year, 1, 1), date(dia.year, 12, 31))
+    elif periodo_exp == opciones_exp[3]:
+        rango = (date(2000, 1, 1), date(2100, 12, 31))
+    else:
+        rango = st.date_input("¿Qué días quieres?", value=(dia.replace(day=1), dia), format="DD/MM/YYYY",
+                              min_value=date(2020, 1, 1), max_value=date(dia.year + 1, 12, 31))
     if isinstance(rango, (tuple, list)) and len(rango) == 2:
         desde, hasta = rango
-        datos = calculos.agregar_calculados(bd.leer_viajes(desde, hasta))
+        todos_v = calculos.todos_calculados()           # ya calculado y compartido: un año entero sale al instante
+        f_v = todos_v["fecha_plan"].fillna("").astype(str)
+        datos = todos_v[(f_v >= str(desde)) & (f_v <= str(hasta))]
+        datos = datos.sort_values(["fecha_plan", "id"]).reset_index(drop=True)
+        if periodo_exp == opciones_exp[3] and len(datos):
+            desde, hasta = pd.Timestamp(datos["fecha_plan"].min()).date(), pd.Timestamp(datos["fecha_plan"].max()).date()
         claves = [c.clave for c in COLUMNAS]
         elegidas = st.multiselect("Columnas", claves, default=claves,
                                   format_func=lambda k: {"finalizado": "FINALIZADO ✅", "cancelado": "CANCELADO ❌"}.get(k, TITULO_POR_CLAVE[k]))
@@ -2554,10 +2573,19 @@ if "exp" in T and _abierta("exp"):
         salida = salida.rename(columns={**TITULO_POR_CLAVE, "fecha_plan": "DÍA PLAN",
                                         "finalizado": "FINALIZADO", "cancelado": "CANCELADO"})
         st.write(f"{len(salida)} viajes entre {desde:%d/%m/%Y} y {hasta:%d/%m/%Y}")
-        st.dataframe(salida, hide_index=True)
-        st.download_button(
-            "⬇️ Descargar CSV", salida.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"plan_carga_{desde}_a_{hasta}.csv", mime="text/csv", type="primary",
+        st.dataframe(salida.head(500), hide_index=True)
+        if len(salida) > 500:
+            st.caption(f"Aquí solo se muestran los primeros 500; el archivo trae los {len(salida)}.")
+        e1, e2, _ = st.columns([1.3, 1.3, 3])
+        e1.download_button(
+            "⬇️ Descargar Excel", lambda: tabla_a_excel(salida), type="primary",
+            file_name=f"plan_carga_{desde}_a_{hasta}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            on_click=bd.bitacora, args=(USR, "EXPORTAR_EXCEL", f"{desde} a {hasta}", f"{len(salida)} viajes"),
+        )
+        e2.download_button(
+            "⬇️ Descargar CSV", lambda: salida.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"plan_carga_{desde}_a_{hasta}.csv", mime="text/csv",
             on_click=bd.bitacora, args=(USR, "EXPORTAR_CSV", f"{desde} a {hasta}", f"{len(salida)} viajes"),
         )
     else:
@@ -2707,28 +2735,29 @@ if "dispo" in T and _abierta("dispo"):
 # ================================================================== USUARIOS OPS (JEFE OPS)
 if "usr" in T and _abierta("usr"):
   with T["usr"]:
-    st.subheader("👥 Usuarios OPS")
-    st.caption("Como **Jefe Ops** puedes dar de alta usuarios con perfil **OPS** (asignan unidad y operador). "
+    puede_crear = bd.perfiles_que_crea(USR["perfil"])
+    st.subheader("👥 Crear usuarios")
+    st.caption(f"Como **{USR['perfil']}** puedes dar de alta usuarios con perfil **{' o '.join(puede_crear)}**. "
                "Para cambiar contraseñas o desactivar usuarios habla con un MASTER.")
-    nv = st.session_state.get("usr_ops_ver", 0)
-    with st.form(f"form_usuario_ops_{nv}"):
+    nv = st.session_state.get("usr_ver", 0)
+    with st.form(f"form_usuario_{nv}"):
         u1, u2 = st.columns(2)
         o_user = u1.text_input("USUARIO", help="De 3 a 20 letras o números, sin espacios. Ej: JPEREZ")
         o_nombre = u2.text_input("NOMBRE")
         u3, u4 = st.columns(2)
         o_pwd = u3.text_input("CONTRASEÑA", type="password", help="Mínimo 8 caracteres.")
-        u4.text_input("PERFIL", value="OPS", disabled=True)
-        if st.form_submit_button("➕ Crear usuario OPS", type="primary"):
-            ok_, msg_ = bd.crear_usuario(USR, o_user, o_nombre, o_pwd, "OPS")
+        o_perfil = u4.selectbox("PERFIL", puede_crear)
+        if st.form_submit_button("➕ Crear usuario", type="primary"):
+            ok_, msg_ = bd.crear_usuario(USR, o_user, o_nombre, o_pwd, o_perfil)
             if ok_:
-                st.session_state.usr_ops_ver = nv + 1
+                st.session_state.usr_ver = nv + 1
                 st.session_state.mensaje = msg_
                 st.rerun()
             st.error(msg_)
-    lista_ops = bd.listar_usuarios()
-    lista_ops = lista_ops[lista_ops["perfil"] == "OPS"]
-    st.dataframe(lista_ops[["usuario", "nombre", "activo", "creado", "creado_por", "ultimo_acceso"]].rename(columns=str.upper),
-                 hide_index=True)
+    lista_u = bd.listar_usuarios()
+    lista_u = lista_u[lista_u["perfil"].isin(puede_crear)]
+    st.dataframe(lista_u[["usuario", "nombre", "perfil", "activo", "creado", "creado_por", "ultimo_acceso"]]
+                 .rename(columns=str.upper), hide_index=True)
 
 # ================================================================== USUARIOS Y BITÁCORA (solo MASTER)
 if "seg" in T and _abierta("seg") and es_master:        # doble candado: la pestaña solo existe para MASTER y se revisa otra vez aquí
