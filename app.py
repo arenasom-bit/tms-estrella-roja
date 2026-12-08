@@ -8,6 +8,20 @@ import pandas as pd
 import pydeck as pdk
 import streamlit as st
 
+# ------------------------------------------------------------------ TMS EN LA NUBE: CERRADO
+# Desde el 08/12/2026 el TMS solo corre en el servidor de la empresa. Si este codigo se ejecuta en
+# Streamlit Cloud (carpeta /mount/src), solo muestra el aviso y se detiene: no abre la base ni pide usuario.
+import os as _os_nube
+if _os_nube.path.abspath(__file__).replace("\\", "/").startswith("/mount/src/"):
+    st.set_page_config(page_title="TMS · Estrella Roja", page_icon="🚛")
+    st.title("🚛 El TMS se cambió de lugar")
+    st.error("Esta página ya no se usa.")
+    st.markdown("El TMS de Estrella Roja ahora está en el **servidor de la empresa**:\n\n"
+                "### http://er-vm-torrecont.estrellaroja.com.mx:8501\n\n"
+                "Entra desde la red de la empresa o desde el escritorio remoto. "
+                "Si no tienes acceso, pídeselo a Torre de Control.")
+    st.stop()
+
 import importlib as _importlib
 import os as _os
 import sys as _sys
