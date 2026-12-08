@@ -151,8 +151,8 @@ PESTANAS = {
 }
 
 PERMISOS = {
-    "ATC":   {"pestanas": ["plan", "nuevo", "mon", "cat", "exp"], "agregar_borrar": True,  "editar": True,  "zam": True, "monitoreo_editar": False},
-    "OPS":   {"pestanas": ["plan", "mon", "dyr", "cat", "exp"],   "agregar_borrar": False, "editar": True,  "zam": True, "monitoreo_editar": False},
+    "ATC":   {"pestanas": ["plan", "nuevo", "cat", "exp"], "agregar_borrar": True,  "editar": True,  "zam": True, "monitoreo_editar": False},
+    "OPS":   {"pestanas": ["plan", "dyr", "cat", "exp"],   "agregar_borrar": False, "editar": True,  "zam": True, "monitoreo_editar": False},
     "TC":    {"pestanas": ["plan", "mon", "exp"],                 "agregar_borrar": False, "editar": True,  "zam": False, "monitoreo_editar": True},
     # SUPER TC: no monitorea; manda los Estatus a clientes, levanta Operativos y descarga plan / monitoreos.
     # Puede ponerse en modo TC (barra de la izquierda) cuando necesite monitorear.
@@ -162,7 +162,7 @@ PERMISOS = {
     "ADF":   {"pestanas": ["flota", "usr"],                              "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
     "MTTO":  {"pestanas": ["mtto", "usr"],                               "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
     # JEFE OPS: ve todo SOLO LECTURA; edita Disponibilidad y los catalogos de vehiculos y operadores; crea usuarios OPS
-    "JEFE OPS": {"pestanas": ["dispo", "plan", "mon", "dyr", "cat", "exp", "usr"], "agregar_borrar": False, "editar": False,
+    "JEFE OPS": {"pestanas": ["dispo", "plan", "dyr", "cat", "exp", "usr"], "agregar_borrar": False, "editar": False,
                  "zam": False, "monitoreo_editar": False, "catalogos": ["unidades", "operadores"], "dispo_editar": True,
                  "dyr_editar": False},
 }

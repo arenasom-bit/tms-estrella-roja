@@ -547,7 +547,7 @@ if st.session_state.get("mensaje"):
     st.success(st.session_state.pop("mensaje"), icon="🚛")
 
 # ------------------------------------------------------------------ pestañas (cada perfil ve solo las suyas)
-claves_tabs = (perm["pestanas"] + [k for k in ("est", "op", "dyr", "dispo") if es_master and k not in perm["pestanas"]]
+claves_tabs = (perm["pestanas"] + [k for k in ("mon", "est", "op", "dyr", "dispo") if es_master and k not in perm["pestanas"]]
                + (["seg"] if es_master else []))
 try:                                     # key: la pagina recuerda en que pestaña estabas (tras guardar, avisos, etc.)
     _pestanas = st.tabs([PESTANAS[k] for k in claves_tabs], key=f"pestanas_{rol}", on_change="rerun")
