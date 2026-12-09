@@ -53,15 +53,15 @@ HOJAS = {
 }
 
 INSTRUCCIONES = [
-    "PLANTILLA DE CATALOGOS DEL TMS",
+    "PLANTILLA DE CATALOGOS DEL e-PC",
     "",
     "1. Cada hoja es un catalogo: VEHICULOS, REMOLQUES, OPERADORES, CLIENTES, ORIGENES, DESTINOS, TIPOS DE OPERACION y ESTADIAS (tiempo libre por cliente).",
     "2. NO cambies los encabezados (la fila 1 de cada hoja) ni los nombres de las hojas.",
     "3. La PRIMERA columna de cada hoja es obligatoria y no se repite (ECO, REMOLQUE, NOMINA, CLIENTE, ORIGEN, DESTINO, TIPO OPERACION).",
     "4. Llena una fila por registro. Puedes dejar vacias las demas columnas.",
-    "5. En el TMS, pestana Catalogos > 'Cargar catalogos desde Excel', sube este archivo.",
+    "5. En el e-PC, pestana Catalogos > 'Cargar catalogos desde Excel', sube este archivo.",
     "6. Cargar NUNCA borra nada: agrega lo nuevo y completa lo que falte. Si un registro ya existe, solo se llenan sus datos vacios o cambiados.",
-    "7. Para BORRAR un registro hazlo directo en la tabla del TMS (pestana Catalogos).",
+    "7. Para BORRAR un registro hazlo directo en la tabla del e-PC (pestana Catalogos).",
     "8. SITUACION de cada vehiculo y remolque: OPERANDO, CORRALON, SINIESTRO, TALLER o NO DISPONIBLE (si la dejas vacia se toma como OPERANDO; INOPERANDO cuenta como NO DISPONIBLE).",
     "   Tambien se acepta el Excel de flota con hojas TRACTO y REMOLQUES (ECO | PLACAS | ESTATUS FLOTAS).",
     "9. Escribe los nombres EXACTAMENTE como quieres verlos en las listas (mayusculas, sin espacios de mas).",

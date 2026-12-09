@@ -365,7 +365,7 @@ def sincronizar(ahora=None):
         if t_desc is not None and t_desc > pd.Timedelta(hours=HORAS_ALERTA_DESCARGA):
             alertas.append(f"⏳ {_fmt_td(t_desc)} descargando")
         if sin_plan:
-            alertas.append("📋 viaje en ZAM sin plan TMS")
+            alertas.append("📋 viaje en ZAM sin plan e-PC")
 
         filas.append({
             "eco": eco, "viaje": num_viaje,

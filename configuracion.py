@@ -64,6 +64,9 @@ CONSULTAR_AUTOMATICAMENTE = True # True = la pagina consulta sola Omnitracs
 # De aqui se dan de alta ECOs y nominas nuevos, se guardan las placas del tracto
 # y se marcan como ACTIVOS (no asignables) las unidades y operadores con viaje 'open'.
 ZAM_URL = "https://er-zam-web01.estrellaroja.com.mx/ConsultaVista/Consulta.aspx"
+# Unidades de PROVEEDOR EXTERNO (ej. TT1510): van aparte. No se monitorean ni cuentan en la disponibilidad de la flota.
+PREFIJOS_PROVEEDOR_EXTERNO = ["TT"]
+
 MINUTOS_ENTRE_SYNC_ZAM = 10      # cada cuantos minutos se actualiza el catalogo
 SYNC_ZAM_AUTOMATICO = True       # True = se actualiza solo mientras el TMS este abierto
 

@@ -223,6 +223,17 @@ def preparar_tipos(df):
 # ---------------------------------------------------------- viajes
 import threading
 
+
+def es_externa(eco):
+    """True si la unidad es de proveedor externo (su ECO empieza con TT u otro prefijo de configuracion.py)."""
+    pref = tuple(str(p).upper() for p in getattr(cfg, "PREFIJOS_PROVEEDOR_EXTERNO", ["TT"]))
+    return bool(pref) and str(eco or "").strip().upper().startswith(pref)
+
+
+def externas(serie):
+    """Serie de True/False: que ECO son de proveedor externo."""
+    return serie.map(es_externa).astype(bool)
+
 _MEMORIA_VIAJES = {"llave": None, "df": None, "fechas": None}
 _CANDADO_VIAJES = threading.Lock()
 

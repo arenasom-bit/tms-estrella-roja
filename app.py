@@ -80,7 +80,7 @@ from columnas import (CATALOGO_DE, CATALOGOS, COLUMNAS, CONTEXTO, ESTATUS_CERRAD
                       ESTATUS_OPERADOR, PERFILES_DISPO, PROTEGIDAS_DISPO)
 
 VERSION_TMS = "12/11 v4"            # se ve en la pantalla de entrada: sirve para saber que version esta publicada
-st.set_page_config(page_title="TMS · Estrella Roja",
+st.set_page_config(page_title="e-PC · Estrella Roja",
                    page_icon=str(estilo.ISOTIPO) if estilo.ISOTIPO.exists() else "🚛", layout="wide")
 bd.crear_tablas()
 coherencia.ejecutar()          # Plan, ZAM y Monitoreo de acuerdo (cada minuto como mucho)
@@ -166,7 +166,7 @@ def mostrar_ficha(id_txt, pagina=True):
     todos = bd.leer_viajes("0000-01-01", "9999-12-31")
     v = todos[todos["id"] == id_]
     if v.empty:
-        st.error("Ese viaje ya no existe en el TMS.")
+        st.error("Ese viaje ya no existe en el e-PC.")
         return
     v = v.iloc[0]
     falta = faltantes_ficha(v)
@@ -183,7 +183,7 @@ def mostrar_ficha(id_txt, pagina=True):
     ], destacado="PEDIDO", pagina=pagina)
     if pagina:
         st.markdown('<p class="er-ficha-tip">📸 Toma la captura de esta pantalla (en Windows: <b>Win + Shift + S</b>). '
-                    '&nbsp;·&nbsp; <a href="?" target="_self">← Volver al TMS</a></p>', unsafe_allow_html=True)
+                    '&nbsp;·&nbsp; <a href="?" target="_self">← Volver al e-PC</a></p>', unsafe_allow_html=True)
     else:
         st.markdown('<p class="er-ficha-tip">📸 Toma la captura (en Windows: <b>Win + Shift + S</b>) y cierra con la '
                     '<b>✕</b> de arriba.</p>', unsafe_allow_html=True)
@@ -204,10 +204,10 @@ def ventana_estatus(plantilla, tablas):
 # ------------------------------------------------------------------ acceso con usuario y contraseña
 ficha_id = st.query_params.get("ficha")        # si viene en la liga, se abre la FICHA del pedido y nada mas
 estatus_id = st.query_params.get("estatus")    # ... o el ESTATUS de un cliente, limpio para tomarle captura
-st.sidebar.markdown("### Plan de carga TMS")
+st.sidebar.markdown("### Plan de carga e-PC")
 
 if "usuario" not in st.session_state:
-    estilo.encabezado("Plan de carga TMS", "Inicia sesión para continuar")
+    estilo.encabezado("Plan de carga e-PC", "Inicia sesión para continuar")
     with st.form("login"):
         u_in = st.text_input("Usuario")
         p_in = st.text_input("Contraseña", type="password")
@@ -231,7 +231,7 @@ if "usuario" not in st.session_state:
 USR = st.session_state.usuario                   # {'usuario', 'nombre', 'perfil'}; perfil MASTER = administrador
 es_master = USR["perfil"] == "MASTER"
 if es_master:
-    rol = st.sidebar.selectbox("Trabajar como", ROLES, help="Como usuario MASTER puedes ver el TMS con cualquier perfil. "
+    rol = st.sidebar.selectbox("Trabajar como", ROLES, help="Como usuario MASTER puedes ver el e-PC con cualquier perfil. "
                                "Todo lo que hagas queda en la bitácora con tu nombre.")
 elif USR["perfil"] == "SUPER TC":
     rol = st.sidebar.radio("Trabajar como", ["SUPER TC", "TC"], horizontal=True, key="modo_super_tc",
@@ -260,7 +260,7 @@ if estatus_id:
         _tablas = {s_.clave: ec.armar(estatus_id, s_.clave, _f)[0] for s_ in ec.PLANTILLAS[estatus_id]["secciones"]}
         st.markdown(ec.html_captura(estatus_id, _tablas), unsafe_allow_html=True)
         st.markdown('<p class="er-ficha-tip">📸 Toma la captura de esta pantalla (en Windows: <b>Win + Shift + S</b>). '
-                    '&nbsp;·&nbsp; <a href="?" target="_self">← Volver al TMS</a></p>', unsafe_allow_html=True)
+                    '&nbsp;·&nbsp; <a href="?" target="_self">← Volver al e-PC</a></p>', unsafe_allow_html=True)
     st.stop()
 
 perm = PERMISOS[rol]
@@ -501,7 +501,7 @@ def ventana_omnitracs():
         return
     st.write("Para que **las posiciones de las unidades se actualicen**, escribe el usuario y la contraseña de Omnitracs.")
     st.caption(f"Código de cliente: **{cfg.OMNITRACS_CLIENTE}** · Al conectar, queda conectado para todos "
-               "los que están usando el TMS. Si cierras esta ventana, el TMS funciona pero las posiciones no se actualizan.")
+               "los que están usando el e-PC. Si cierras esta ventana, el e-PC funciona pero las posiciones no se actualizan.")
     with st.form("omni_form", border=False):
         u_omni = st.text_input("Usuario de Omnitracs", key="omni_u")
         p_omni = st.text_input("Contraseña de Omnitracs", type="password", key="omni_p")
@@ -557,7 +557,7 @@ else:
         elif not perm["editar"] and rol not in ("ADF", "MTTO"):
             st.caption("🔒 Perfil de solo consulta: puedes ver el Plan del día y exportar.")
 
-estilo.encabezado("Plan de carga TMS", f"Operación del {dia:%d/%m/%Y} · vista {rol}")
+estilo.encabezado("Plan de carga e-PC", f"Operación del {dia:%d/%m/%Y} · vista {rol}")
 
 # mensaje de "guardado" (se muestra arriba, en cualquier pestaña)
 if st.session_state.get("mensaje"):
@@ -760,6 +760,27 @@ def estado_viaje(df):
     return pd.Series("⏳ Pendientes", index=df.index).mask(fin, "✅ Finalizados").mask(cerr, "🔒 Cerrados")
 
 
+FLOTAS = ["🚛 Propias", "🤝 Proveedor externo (TT)", "Todas"]
+
+
+def filtrar_flota(df, key):
+    """Las unidades de proveedor externo (TT) van aparte: por omisión se ven solo los viajes de unidades propias
+    (y los que aún no tienen unidad). Devuelve (df filtrado, opción elegida)."""
+    ext = bd.externas(df["eco"])
+    cuenta = {FLOTAS[0]: int((~ext).sum()), FLOTAS[1]: int(ext.sum()), FLOTAS[2]: len(df)}
+    elegido = st.radio("Flota", FLOTAS, horizontal=True, key=key, format_func=lambda o: f"{o} ({cuenta[o]})",
+                       help="🤝 Las unidades TT son de proveedor externo: no se monitorean ni cuentan en la "
+                            "disponibilidad. Aquí se ven aparte.")
+    return aplicar_flota(df, elegido), elegido
+
+
+def aplicar_flota(df, elegido):
+    if elegido == FLOTAS[2]:
+        return df
+    ext = bd.externas(df["eco"])
+    return df[ext] if elegido == FLOTAS[1] else df[~ext]
+
+
 def filtrar_estado(df, key):
     """Botones Todos / Pendientes / Finalizados / Cerrados con su conteo; devuelve solo los del botón elegido."""
     est = estado_viaje(df)
@@ -803,8 +824,11 @@ def vista_periodo(dia, periodo, tipo_sel):
     if df.empty:
         st.info("No hay viajes en estas fechas.")
         return
-    cerr = df["estatus"].isin(ESTATUS_CERRADOS)
-    df = filtrar_estado(df, "estado_periodo")
+    fc = st.columns([1.1, 1.4])
+    with fc[0]:
+        df, _ = filtrar_flota(df, "flota_periodo")
+    with fc[1]:
+        df = filtrar_estado(df, "estado_periodo")
     if df.empty:
         st.info("No hay viajes con ese estado en estas fechas.")
         return
@@ -864,9 +888,14 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
     if tipo_sel != "(Todos)":
         df = df[df["tipo_operacion"] == tipo_sel].reset_index(drop=True)
 
+    fc = st.columns([1.1, 1.4])
+    with fc[0]:
+        df, flota_sel = filtrar_flota(df, "flota_dia")
+    df = df.reset_index(drop=True)
+
     # --- de dónde salen los viajes que se ven (se calcula cada vez: cambia con el día, el tipo y la casilla) ---
     del_dia = df[df["fecha_plan"] == str(dia)]
-    previos = cargar_plan(dia, True)
+    previos = aplicar_flota(cargar_plan(dia, True), flota_sel)
     if tipo_sel != "(Todos)":
         previos = previos[previos["tipo_operacion"] == tipo_sel]
     previos = previos[previos["fecha_plan"] != str(dia)]
@@ -883,7 +912,8 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
                    + (f"  Además hay **{len(previos)}** viajes de los {cfg.DIAS_ATRAS_ABIERTOS} días anteriores "
                       "que siguen abiertos: para verlos aquí activa *Sumar viajes sin terminar de días anteriores* "
                       "(barra izquierda)." if len(previos) else ""))
-    df = filtrar_estado(df, "estado_dia").reset_index(drop=True)
+    with fc[1]:
+        df = filtrar_estado(df, "estado_dia").reset_index(drop=True)
 
     # --- DISPONIBILIDAD DE LA FLOTA (siempre con toda la flota, sin filtrar por tipo) ---
     # Una unidad esta LIBRE si esta OPERANDO en el catalogo y no tiene un viaje abierto:
@@ -896,6 +926,8 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
                                        & (~plan_flota["estatus"].isin(ESTATUS_CERRADOS)), "_k"])
 
     flota = bd.leer_catalogo("unidades")
+    n_externas = int(bd.externas(flota["eco"]).sum())
+    flota = flota[~bd.externas(flota["eco"])].reset_index(drop=True)     # proveedor externo (TT): va aparte
     sit = flota["situacion"].fillna("").astype(str).str.strip().str.upper()
     flota["situacion"] = sit.where(sit != "", "OPERANDO")
     flota["_k"] = flota["eco"].astype(str).str.strip()
@@ -941,13 +973,14 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
                  help=f"Unidades del plan con {getattr(cfg, 'VELOCIDAD_MINIMA_MOVIMIENTO', 1)} km/h o más.")
     f2[5].metric("Movimiento sin viaje", mov_libres,
                  help="Unidades libres que Omnitracs ve en movimiento.")
-    st.caption("La disponibilidad se calcula con toda la flota (no depende del filtro de tipo de operación). "
+    st.caption("La disponibilidad se calcula con toda la flota propia (no depende del filtro de tipo de operación"
+               + (f"; no cuenta las {n_externas} unidades TT de proveedor externo" if n_externas else "") + "). "
                "Marca ✅ para finalizar un viaje o ❌ para cancelarlo y la unidad queda libre al guardar.")
 
     with st.expander(f"🚚 Unidades disponibles ({len(libres)}) · {pct_disp:.1f}% de la flota"):
         resumen = " · ".join(f"{x.title()}: {int((flota['situacion'] == x).sum())}" for x in SITUACIONES)
         st.caption("Flota por situación → " + resumen
-                   + f" · En viaje TMS: {len(ecos_ocupados & set(flota['_k']))}"
+                   + f" · En viaje e-PC: {len(ecos_ocupados & set(flota['_k']))}"
                    + f" · Con viaje abierto en ZAM: {int(flota_zam.sum())}"
                    + f" · Operador titular ausente (🟢 Disponibilidad): {int((op_fuera & (flota['situacion'] == 'OPERANDO')).sum())}")
         st.dataframe(libres[["eco", "operador", "motivo"]].rename(
@@ -1009,7 +1042,7 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
             "remolque_1": [r for r in bd.opciones_catalogo("remolques") if ctx_plan.remolque_asignable(r)],
         }
 
-        ctx_key = f"{dia}|{rol}|{tipo_sel}|{abiertos}|{st.session_state.get('filtro_pendientes')}|{st.session_state.get('estado_dia')}|{st.session_state.version}"
+        ctx_key = f"{dia}|{rol}|{tipo_sel}|{abiertos}|{st.session_state.get('filtro_pendientes')}|{st.session_state.get('estado_dia')}|{st.session_state.get('flota_dia')}|{st.session_state.version}"
         pend_previo = st.session_state.get("plan_pend")
         if pend_previo and pend_previo["ctx"] != ctx_key and abrir_dialogo():   # cambio de dia/tipo/filtro sin guardar
             preguntar_guardar_plan()
@@ -1078,7 +1111,7 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
                                 "agregar": st.column_config.CheckboxColumn("¿AGREGAR?", width="small"),
                                 "id": st.column_config.NumberColumn("VIAJE #", format="%d", width="small"),
                                 "eco": "ECO", "operador": "OPERADOR",
-                                "cita_carga": st.column_config.DatetimeColumn("CITA CARGA (TMS)", format="DD/MM/YYYY HH:mm"),
+                                "cita_carga": st.column_config.DatetimeColumn("CITA CARGA (e-PC)", format="DD/MM/YYYY HH:mm"),
                                 "shipment_id": "PEDIDO (VIAJE ZAM)",
                                 "salida_zam": "SALIDA PLANEADA ZAM", "motivo": "POR QUÉ COINCIDE"})
                         marcados = [(int(r["id"]), r["shipment_id"]) for _, r in sel.iterrows() if r["agregar"]]
@@ -1355,13 +1388,14 @@ def _calcular_flota(dia):
     """Una fila por tracto (como el Excel): operador, remolque, cliente, estatus, posición, citas y alerta."""
     ahora = pd.Timestamp.now()
     plan = cargar_plan(dia, True)
-    abiertos = plan[~plan["estatus"].isin(ESTATUS_CERRADOS)].copy()
+    abiertos = plan[~plan["estatus"].isin(ESTATUS_CERRADOS) & ~bd.externas(plan["eco"])].copy()   # sin TT (externas)
     abiertos["clave"] = abiertos["eco"].map(lambda e: omnitracs.normalizar_alias(e) if e else "")
     abiertos = coherencia.viaje_actual(abiertos[abiertos["clave"] != ""])     # el viaje que la unidad trae AHORA
 
     # --- universo: catálogo de unidades (+ unidades del plan que no estén en el catálogo)
     uni = bd.leer_catalogo("unidades")[["eco", "operador", "situacion"]].rename(
         columns={"operador": "operador_habitual"})
+    uni = uni[~bd.externas(uni["eco"])]                     # proveedor externo (TT): no se monitorea
     faltan = abiertos[~abiertos["clave"].isin(uni["eco"].map(omnitracs.normalizar_alias))]
     if len(faltan):
         uni = pd.concat([uni, pd.DataFrame({"eco": faltan["eco"], "operador_habitual": None,
@@ -1502,7 +1536,7 @@ def _calcular_flota(dia):
     t["_prio"], t["alerta"] = [a[0] for a in al], [a[1] for a in al]
     # --- doble check con ZAM
     for i in t.index[solo_zam & (t["situacion"] == "OPERANDO")]:
-        t.at[i, "alerta"] = f"📋 Viaje ZAM {t.at[i, '_zam']['sid']} sin plan en el TMS"
+        t.at[i, "alerta"] = f"📋 Viaje ZAM {t.at[i, '_zam']['sid']} sin plan en el e-PC"
         t.at[i, "_prio"] = 1
     for i in t.index[t["_viaje"] & t["_zam"].notna()]:
         nv, sid = reglas._k(t.at[i, "num_viaje"]), reglas._k(t.at[i, "_zam"]["sid"])
@@ -1771,7 +1805,7 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
                   "ESTATUS 1" + (" ✏️" if puede_editar else ""), width="medium",
                   options=list(dict.fromkeys([o for o in OPCIONES_ESTATUS1 if es_master or o not in ESTATUS1_SITUACION.values()]
                                              + datos["estatus1"].dropna().tolist())),
-                  help="Elige 🔄 AUTOMÁTICO para que el TMS lo calcule solo. CORRALÓN, TALLER, SINIESTRO e INACTIVA "
+                  help="Elige 🔄 AUTOMÁTICO para que el e-PC lo calcule solo. CORRALÓN, TALLER, SINIESTRO e INACTIVA "
                        "los pone el Admin de Flota / Mantenimiento."),
               "estatus2": st.column_config.SelectboxColumn(
                   "ESTATUS 2" + (" ✏️" if puede_editar else ""), width="medium",
@@ -2014,7 +2048,7 @@ if "est" in T and _abierta("est"):
             cc["quitar"] = st.column_config.CheckboxColumn("🗑️", width="small", help="Marca y guarda para quitar el renglón.")
         for c in sec.columnas:
             candado = " 🔒" if c.modo == "auto" else (" ⚙️" if c.modo == "semi" else "")
-            ayuda = {"auto": "Sale solo del TMS (Omnitracs / plan de carga).",
+            ayuda = {"auto": "Sale solo del e-PC (Omnitracs / plan de carga).",
                      "semi": "Sale solo del plan de carga; puedes escribir encima. Si lo borras, vuelve lo automático.",
                      "manual": "Se captura a mano."}[c.modo]
             if c.clave == "status" and conf_p.get("pepsico"):
@@ -2233,8 +2267,8 @@ if "cat" in T and _abierta("cat"):
 
         with st.expander("🔄 Poner al día el plan de carga desde el Excel de planes (todas las pestañas)"):
             st.write("Sube el libro de planes (PEPSICO DEDICADO, PEPSICO CELAYA, SPOT, PEPSICO, KN, COPPEL, LA COMER, DHL, RYC). "
-                     "Cada renglón se empata con su viaje del TMS por **pedido, CP / folio ZAM, # viaje** o **unidad + cita**: "
-                     "si ya existe se actualiza, si no se agrega. Antes junta los viajes que estén repetidos en el TMS. "
+                     "Cada renglón se empata con su viaje del e-PC por **pedido, CP / folio ZAM, # viaje** o **unidad + cita**: "
+                     "si ya existe se actualiza, si no se agrega. Antes junta los viajes que estén repetidos en el e-PC. "
                      "Puedes subirlo las veces que quieras: no duplica.")
             libro = st.file_uploader("Libro de planes (.xlsx)", type=["xlsx"], key="libro_planes")
             if libro is not None:
@@ -2415,7 +2449,7 @@ if "dyr" in T and _abierta("dyr"):
   with T["dyr"]:
     st.subheader("↩️ DYR · Devoluciones y rechazos")
     st.caption("OPS escribe el **FOLIO CLIENTE** y los datos de la devolución; lo **formulado** (ECO, remolque, operador, "
-               "origen, destino, cita, salida de descarga, factura, CP y descarga real) lo trae solo el TMS del Plan de carga. "
+               "origen, destino, cita, salida de descarga, factura, CP y descarga real) lo trae solo el e-PC del Plan de carga. "
                "**Mesa de control** y **ESTATUS** solo el MASTER. Mientras el MASTER no la ponga en **CERRADO**, la unidad y la "
                "caja de la devolución **no se pueden asignar ni quedan disponibles**.")
     datos_dyr = dyr.leer()
@@ -2457,7 +2491,7 @@ if "dyr" in T and _abierta("dyr"):
             cfg_dyr[c] = st.column_config.SelectboxColumn(titulo + marca, options=["SI", "NO"], disabled=bloq)
         else:
             cfg_dyr[c] = st.column_config.TextColumn(titulo + marca, disabled=bloq)
-    st.caption("⚙️ = formulado (lo llena el TMS; solo MASTER lo corrige) · 🔒 = mesa de control (solo MASTER). "
+    st.caption("⚙️ = formulado (lo llena el e-PC; solo MASTER lo corrige) · 🔒 = mesa de control (solo MASTER). "
                "Para agregar: escribe el FOLIO CLIENTE en la fila vacía del final.")
     dyr_lectura = not (puede_master or perm["dyr_editar"])
     if dyr_lectura:
@@ -2567,7 +2601,7 @@ if "mtto" in T and _abierta("mtto"):
   with T["mtto"]:
     st.subheader("🔧 Mantenimiento")
     st.caption("Pasa unidades y cajas de **TALLER a OPERANDO** y programa mantenimientos. Cuando OPS asigne una unidad o "
-               "caja con mantenimiento próximo, el TMS le avisa antes de guardar.")
+               "caja con mantenimiento próximo, el e-PC le avisa antes de guardar.")
     panel_flota("MTTO")
     st.divider()
     st.markdown("#### 📅 Mantenimientos programados")
@@ -2692,7 +2726,7 @@ if "dispo" in T and _abierta("dispo"):
   with T["dispo"]:
     st.subheader("🟢 Control de disponibilidad de la flota")
     puede_dispo = es_master or perm["dispo_editar"]
-    st.caption("Reemplaza el Excel CONTROL DE DISPONIBILIDAD. **EN SERVICIO, PROGRAMADA y DISPONIBLE los calcula el TMS** "
+    st.caption("Reemplaza el Excel CONTROL DE DISPONIBILIDAD. **EN SERVICIO, PROGRAMADA y DISPONIBLE los calcula el e-PC** "
                "con los viajes. El **JEFE OPS** captura lo que impide trabajar: el **ESTATUS DEL OPERADOR** (descanso, "
                "vacaciones, incapacidad...) con su fecha de **REGRESA** y la **SITUACIÓN** de la unidad. Unidad que no esté "
                "OPERANDO u operador que no esté ACTIVO **no se puede asignar** en el Plan.")
@@ -2752,7 +2786,7 @@ if "dispo" in T and _abierta("dispo"):
             "situacion": st.column_config.SelectboxColumn("SITUACIÓN UNIDAD ✏️" if puede_dispo else "SITUACIÓN UNIDAD",
                                                           options=SITUACIONES, disabled=ed_lock,
                                                           help="De TALLER solo la saca Mantenimiento"),
-            "estatus": st.column_config.TextColumn("ESTATUS 🔒", disabled=True, help="Lo calcula el TMS"),
+            "estatus": st.column_config.TextColumn("ESTATUS 🔒", disabled=True, help="Lo calcula el e-PC"),
             "motivo": st.column_config.TextColumn("MOTIVO 🔒", disabled=True, width="medium"),
             "r1": st.column_config.TextColumn("R1", disabled=ed_lock),
             "dolly": st.column_config.TextColumn("DOLLY", disabled=ed_lock),
@@ -2760,7 +2794,7 @@ if "dispo" in T and _abierta("dispo"):
             "comentarios": st.column_config.TextColumn("COMENTARIOS", disabled=ed_lock, width="large"),
             "jefe": st.column_config.TextColumn("JEFE / COOR", disabled=ed_lock),
         }
-        st.caption(f"{len(vista_d)} unidades" + (" · ✏️ = lo capturas tú · 🔒 = lo calcula el TMS" if puede_dispo else
+        st.caption(f"{len(vista_d)} unidades" + (" · ✏️ = lo capturas tú · 🔒 = lo calcula el e-PC" if puede_dispo else
                                                 " · 🔒 solo consulta (lo captura el Jefe Ops)"))
         ed_d = st.data_editor(vista_d, column_config=cfg_d, hide_index=True, num_rows="fixed", height=520,
                               key=f"dispo_ed_{st.session_state.get('dispo_ver', 0)}_{f_op}_{f_ci}_{f_es}_{f_bu}",
@@ -2781,8 +2815,8 @@ if "dispo" in T and _abierta("dispo"):
         with st.expander("📥 Cargar el Excel CONTROL DE DISPONIBILIDAD (hoja GRAL ER)"):
             st.caption("Carga operación, circuito, operador titular, remolques y comentarios de cada ECO, el estatus del operador "
                        "(si el comentario dice 'REGRESA 1 DE DICIEMBRE' se toma como fecha de regreso) y la situación de la "
-                       "unidad (TALLER, SINIESTRO, SEGURIDAD... solo si en el TMS está OPERANDO). EN SERVICIO / DISPONIBLE no se "
-                       "cargan: los calcula el TMS.")
+                       "unidad (TALLER, SINIESTRO, SEGURIDAD... solo si en el e-PC está OPERANDO). EN SERVICIO / DISPONIBLE no se "
+                       "cargan: los calcula el e-PC.")
             arch_d = st.file_uploader("Excel de disponibilidad", type=["xlsx"], key="dispo_excel")
             if arch_d is not None:
                 b1, b2, _ = st.columns([1.3, 1.5, 4])
@@ -2869,12 +2903,12 @@ if "seg" in T and _abierta("seg") and es_master:        # doble candado: la pest
 
     with sub_r:
         st.caption(f"Respaldo automático una vez al día, de madrugada ({getattr(cfg, 'RESPALDO_HORA_INICIO', 2)}:00 a "
-                   f"{getattr(cfg, 'RESPALDO_HORA_FIN', 5)}:00, hora del centro de México), cuando nadie usa el TMS. "
+                   f"{getattr(cfg, 'RESPALDO_HORA_FIN', 5)}:00, hora del centro de México), cuando nadie usa el e-PC. "
                    f"Se guardan máximo {respaldos.dias()} días; los más viejos se borran solos. "
                    + ("Se guardan en la base de internet, así que no se pierden si la página se reinicia."
-                      if nube.activa() else "Este TMS usa su base local: los respaldos se guardan en la carpeta "
+                      if nube.activa() else "Este e-PC usa su base local: los respaldos se guardan en la carpeta "
                       "respaldos de esta computadora (conviene copiarlos a otro lugar de vez en cuando)."))
-        st.info("🔔 Antes de modificar el TMS (cambios en GitHub), haz un respaldo con el botón de abajo.")
+        st.info("🔔 Antes de modificar el e-PC (cambios en GitHub), haz un respaldo con el botón de abajo.")
         if st.button("💾 Hacer respaldo ahora", type="primary", key="resp_ahora"):
             with st.spinner("Haciendo respaldo..."):
                 st.session_state.mensaje = respaldos.hacer("MANUAL", USR)
@@ -2895,13 +2929,13 @@ if "seg" in T and _abierta("seg") and es_master:        # doble candado: la pest
                 r1.download_button("💾 Descargar archivo .db", st.session_state.resp_bytes[1],
                                    file_name=f"tms_respaldo_{lista_r[elegido_r]['fecha'][:16].replace(' ', '_').replace(':', '')}.db")
             confirmar = r2.text_input("Para restaurar escribe RESTAURAR", key="resp_conf",
-                                      help="Regresa TODO el TMS (plan, catálogos, usuarios, estatus) a como estaba en ese "
+                                      help="Regresa TODO el e-PC (plan, catálogos, usuarios, estatus) a como estaba en ese "
                                            "respaldo. Antes se hace un respaldo de cómo está ahora, por si acaso.")
             if r2.button("↩️ Restaurar este respaldo", disabled=confirmar.strip().upper() != "RESTAURAR", key="resp_rest"):
                 with st.spinner("Restaurando..."):
                     respaldos.restaurar(lista_r[elegido_r], USR)
                 st.session_state.version += 1
-                st.session_state.mensaje = f"TMS restaurado al respaldo del {lista_r[elegido_r]['fecha']} ✅"
+                st.session_state.mensaje = f"e-PC restaurado al respaldo del {lista_r[elegido_r]['fecha']} ✅"
                 st.rerun()
     with sub_u:
         st.markdown("**Crear usuario nuevo**")
@@ -2951,7 +2985,7 @@ if "seg" in T and _abierta("seg") and es_master:        # doble candado: la pest
                     st.error(msg)
 
     with sub_b:
-        st.caption("Aquí queda anotado todo lo que se hace en el TMS: inicios de sesión, cambios al plan, pedidos nuevos, "
+        st.caption("Aquí queda anotado todo lo que se hace en el e-PC: inicios de sesión, cambios al plan, pedidos nuevos, "
                    "estatus del monitoreo, catálogos, usuarios y lo que el sistema hace solo.")
         rango_b = st.date_input("Días", value=(date.today() - timedelta(days=7), date.today()), format="DD/MM/YYYY", key="bit_rango")
         if isinstance(rango_b, (tuple, list)) and len(rango_b) == 2:

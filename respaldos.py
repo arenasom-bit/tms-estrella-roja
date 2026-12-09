@@ -134,7 +134,7 @@ def restaurar(r, quien):
         else:
             with sqlite3.connect(archivo) as origen, sqlite3.connect(bd.RUTA_BD, timeout=60) as destino:
                 origen.backup(destino)
-    bd.bitacora(quien, "RESPALDO_RESTAURADO", r["fecha"], f"Se regresó el TMS al respaldo del {r['fecha']} ({r['donde']})")
+    bd.bitacora(quien, "RESPALDO_RESTAURADO", r["fecha"], f"Se regresó el e-PC al respaldo del {r['fecha']} ({r['donde']})")
 
 
 # ---------------------------------------------------------- automatico de madrugada

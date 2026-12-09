@@ -19,7 +19,7 @@ import base_datos as bd
 
 COLUMNAS = ["USUARIO", "NOMBRE", "PERFIL", "CONTRASEÑA", "ACTIVO"]
 AYUDA = [
-    "CARGA MASIVA DE USUARIOS DEL TMS (solo usuarios MASTER)",
+    "CARGA MASIVA DE USUARIOS DEL e-PC (solo usuarios MASTER)",
     "",
     "1. Llena una fila por persona en la hoja USUARIOS. No cambies los encabezados.",
     "2. USUARIO: de 3 a 20 letras o numeros, sin espacios (ej. JPEREZ). No se repite.",

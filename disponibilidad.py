@@ -100,6 +100,7 @@ def tabla(ctx=None):
     import reglas
     ctx = ctx or reglas.Contexto()
     uni = bd.leer_catalogo("unidades")
+    uni = uni[~bd.externas(uni["eco"])]                 # proveedor externo (TT): va aparte
     dis = _leer_dispo()
     dis["_k"] = dis["eco"].map(_k)
     dis = dis.drop_duplicates("_k", keep="last").set_index("_k")
@@ -354,10 +355,10 @@ def importar_excel(archivo, quien, aplicar=True):
                     con.execute("UPDATE unidades SET situacion = ? WHERE eco = ?", [su, eco])
                     res["situaciones"] += 1
                 elif sit_tms.get(e) != su:
-                    avisos.append(f"ECO {e}: en el Excel dice {su} y en el TMS está {sit_tms.get(e)} "
-                                  "(se respetó el TMS: lo cambia Flota/Mantenimiento).")
+                    avisos.append(f"ECO {e}: en el Excel dice {su} y en el e-PC está {sit_tms.get(e)} "
+                                  "(se respetó el e-PC: lo cambia Flota/Mantenimiento).")
             elif _k(r.get("est_uni")) in AUTOMATICOS and sit_tms.get(e) not in ("OPERANDO", None):
-                avisos.append(f"ECO {e}: en el Excel dice {_k(r.get('est_uni'))} pero en el TMS está {sit_tms.get(e)}.")
+                avisos.append(f"ECO {e}: en el Excel dice {_k(r.get('est_uni'))} pero en el e-PC está {sit_tms.get(e)}.")
         for op, (est, reg) in estado_op.items():
             con.execute("UPDATE operadores SET estatus = ?, regresa = ? WHERE nombre = ?",
                         [est, str(reg) if reg else None, nombres[op]])

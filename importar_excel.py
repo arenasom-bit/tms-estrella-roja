@@ -31,7 +31,7 @@ def limpiar(valor, tipo):
 def main(ruta):
     bd.crear_tablas()
     if bd.hay_viajes():
-        r = input("Ya hay viajes en el TMS. ¿Importar de todos modos? (escribe SI): ")
+        r = input("Ya hay viajes en el e-PC. ¿Importar de todos modos? (escribe SI): ")
         if r.strip().upper() != "SI":
             print("Cancelado.")
             return
