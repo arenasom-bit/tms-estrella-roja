@@ -98,8 +98,10 @@ def sincronizar(archivo, aplicar=True, quien="SISTEMA"):
     plan = plan.set_index("id", drop=False)
     plan.index.name = None
     idx = _indice(plan)
+    propia = bd.ecos_flota_propia()
     usados, cambios, nuevos, confirmar, cerrar, cancelar = set(), [], [], [], [], []
     res = {"zam": len(filas), "por_viaje": 0, "por_guia": 0, "por_unidad": 0, "nuevos": 0, "llenados": 0,
+           "sin_agregar_vacios": 0, "sin_agregar_no_monitoreo": 0,
            "campos": {}, "por_confirmar": 0, "cerrados": 0, "cancelados": 0}
     ahora = pd.Timestamp.now()
     # 1a pasada: llaves exactas (# VIAJE / PEDIDO / GUIA) para TODOS; asi nadie le "gana" el viaje a otro por fecha
@@ -124,6 +126,14 @@ def sincronizar(archivo, aplicar=True, quien="SISTEMA"):
                     vid, como = int((m["_ref"] - pd.Timestamp(d["_despacho"])).abs().idxmin()), "por_unidad"
         est = d["_estatus"]
         if vid is None:
+            # al plan solo entran los viajes que se MONITOREAN: cargados (guia que no empieza con VC) y de unidades
+            # de la flota propia (Control de disponibilidad, sin TT). Los demas solo cuentan en el panel por dia.
+            if _k(d.get("cp_cargado")).startswith("VC"):
+                res["sin_agregar_vacios"] += 1
+                continue
+            if bd.es_externa(d.get("eco")) or (propia and _k(d.get("eco")) not in propia):
+                res["sin_agregar_no_monitoreo"] += 1
+                continue
             nuevo = {k: v for k, v in d.items() if not k.startswith("_")}
             nuevo["cita_carga"] = d.get("_despacho")
             fin = d.get("llegada_destino")
@@ -168,6 +178,7 @@ def sincronizar(archivo, aplicar=True, quien="SISTEMA"):
         bd.bitacora(quien, "ZAM_EXCEL_SINCRONIZADO", str(getattr(archivo, "name", archivo))[:120],
                     f"{res['zam']} viajes ZAM · enlazados: {res['por_viaje']} por viaje, {res['por_guia']} por guía, "
                     f"{res['por_unidad']} por unidad · {res['llenados']} con datos llenados · {res['nuevos']} nuevos · "
+                    f"no agregados: {res['sin_agregar_vacios']} vacíos, {res['sin_agregar_no_monitoreo']} de unidades que no se monitorean · "
                     f"{res['cerrados']} cerrados · {res['por_confirmar']} por confirmar · {res['cancelados']} cancelados")
     return res
 

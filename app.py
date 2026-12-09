@@ -806,6 +806,8 @@ def panel_viajes_por_dia(dia, tipo_sel, flota_sel):
     if tipo_sel != "(Todos)":
         zr = zr[zr["tipo_operacion"].fillna("").str.upper() == tipo_sel.upper()]
     zr = aplicar_flota(zr, flota_sel)
+    if flota_sel == FLOTAS[0]:                                   # propias = las que se monitorean
+        zr = zr[bd.mascara_flota_propia(zr["eco"])]
     zr = zr.assign(_d=zr["despacho"].astype(str).str[:10], _vc=es_vacio(zr["guia"]))
 
     def fila(df, solo=None):
@@ -2353,7 +2355,10 @@ if "cat" in T and _abierta("cat"):
                      "Destinatario, Tipo Operación, Fecha Despacho...). Cada viaje se empata con el plan por **# VIAJE**, "
                      "**guía (CP)** o **unidad + fecha**: se llenan **solo los datos vacíos** (# viaje, operador, nómina, "
                      "remolque, flete, inicio de ruta...) y los viajes que el plan no tiene se **agregan**. Lo que ZAM ya "
-                     "terminó pero no tiene horas de descarga va a 🔔 Por confirmar. No duplica.")
+                     "terminó pero no tiene horas de descarga va a 🔔 Por confirmar. No duplica.  \n"
+                     "Solo se **agregan** los viajes que se monitorean: **cargados** de unidades de la **flota propia**. "
+                     "Los vacíos (guía VC), las TT y las unidades fuera del Control de disponibilidad no se agregan "
+                     "(sí cuentan en el panel 📅 Viajes por día).")
             rep_zam = st.file_uploader("Reporte de viajes ZAM (.xlsx)", type=["xlsx"], key="rep_zam")
             if rep_zam is not None:
                 z1, z2, _ = st.columns([1.3, 1.8, 4])
@@ -2362,7 +2367,9 @@ if "cat" in T and _abierta("cat"):
                     try:
                         r = zam_excel.sincronizar(rep_zam, aplicar=False)
                         st.info(f"De {r['zam']} viajes ZAM: {r['por_viaje']} ya enlazados por # VIAJE · {r['por_guia']} por guía · "
-                                f"{r['por_unidad']} por unidad y fecha · **{r['nuevos']} se agregan** · "
+                                f"{r['por_unidad']} por unidad y fecha · **{r['nuevos']} se agregan** "
+                                f"(no se agregan {r['sin_agregar_vacios']} vacíos VC ni {r['sin_agregar_no_monitoreo']} de unidades "
+                                "que no se monitorean: TT o fuera del Control de disponibilidad) · "
                                 f"**{r['llenados']} viajes reciben datos que les faltaban** · {r['cerrados']} se cierran · "
                                 f"{r['por_confirmar']} van a 🔔 Por confirmar")
                         if r["campos"]:
@@ -2376,7 +2383,9 @@ if "cat" in T and _abierta("cat"):
                         r = zam_excel.sincronizar(rep_zam, aplicar=True, quien=USR)
                         coherencia.ejecutar(forzar=True, quien=USR)
                         st.session_state.version += 1
-                        st.session_state.mensaje = (f"Plan de acuerdo con ZAM ✅  {r['nuevos']} agregados · {r['llenados']} completados · "
+                        st.session_state.mensaje = (f"Plan de acuerdo con ZAM ✅  {r['nuevos']} agregados "
+                                                    f"(sin {r['sin_agregar_vacios']} vacíos ni {r['sin_agregar_no_monitoreo']} no monitoreados) · "
+                                                    f"{r['llenados']} completados · "
                                                     f"{r['cerrados']} cerrados · {r['por_confirmar']} por confirmar")
                         st.rerun()
                     except ValueError as e:
