@@ -917,10 +917,24 @@ def vista_periodo(dia, periodo, tipo_sel):
                        on_click=bd.bitacora, args=(USR, "DESCARGA_PLAN", f"{desde} a {hasta}", f"{len(df)} viajes"))
 
 
+# opciones del Plan: Día (el de la barra izquierda) · Ayer · Semana · 3 semanas · Mes · Fecha específica
+AYER, FECHA_ESP = "⏪ Ayer", "🔎 Fecha específica"
+OPCIONES_PLAN = [PERIODOS[0], AYER] + PERIODOS[1:] + [FECHA_ESP]
+DIA_BARRA = dia                                      # el de la barra izquierda (se regresa al terminar el Plan)
 periodo = PERIODOS[0]
 if "plan" in T and _abierta("plan"):
   with T["plan"]:
-    periodo = st.radio("Periodo del plan", PERIODOS, horizontal=True, key="plan_periodo", label_visibility="collapsed")
+    pc = st.columns([5, 1.4], vertical_alignment="center")
+    opcion_plan = pc[0].radio("Periodo del plan", OPCIONES_PLAN, horizontal=True, key="plan_periodo",
+                              label_visibility="collapsed",
+                              help="📅 Día = el día de la barra izquierda · ⏪ Ayer · 🔎 Fecha específica = eliges el día aquí.")
+    periodo = PERIODOS[0] if opcion_plan in (AYER, FECHA_ESP) else opcion_plan
+    if opcion_plan == AYER:
+        dia = date.today() - timedelta(days=1)
+    elif opcion_plan == FECHA_ESP:
+        dia = pc[1].date_input("Fecha", value=st.session_state.get("plan_fecha_esp_v", DIA_BARRA),
+                               format="DD/MM/YYYY", key="plan_fecha_esp", label_visibility="collapsed")
+        st.session_state["plan_fecha_esp_v"] = dia
     if periodo != PERIODOS[0]:
         vista_periodo(dia, periodo, tipo_sel)
 
@@ -1252,6 +1266,7 @@ if "plan" in T and _abierta("plan") and st.session_state.get("mtto_dialogo") and
     ventana_mantenimiento()
 if st.session_state.get("plan_errores"):
     st.error("**No se guardó nada.** Corrige estas asignaciones:\n\n" + "\n".join(f"- {e}" for e in st.session_state.pop("plan_errores")))
+dia = DIA_BARRA                                      # las demás pestañas usan el día de la barra izquierda
 
 
 # ================================================================== NUEVO PEDIDO (solo ATC)
