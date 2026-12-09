@@ -151,6 +151,7 @@ def sincronizar(archivo, aplicar=True, quien="SISTEMA"):
     res.update(nuevos=len(nuevos), llenados=len(cambios), por_confirmar=len(confirmar), cerrados=len(cerrar),
                cancelados=len(cancelar))
     if aplicar:
+        bd.guardar_zam_reporte(filas)                     # para el panel de viajes por dia (cargados / vacios)
         for vid, dif in cambios:
             bd.actualizar_viaje(vid, dif)
         for d, dia in nuevos:

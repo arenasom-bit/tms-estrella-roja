@@ -138,6 +138,11 @@ def _crear_tablas():
             "llegada_plan TEXT, actualizado TEXT)"
         )
         con.execute("CREATE TABLE IF NOT EXISTS zam_ignorados (clave TEXT PRIMARY KEY)")
+        # renglones del REPORTE DE VIAJES de ZAM (Excel): para contar viajes por dia, cargados y vacios (guia VC...)
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS zam_reporte (viaje TEXT PRIMARY KEY, guia TEXT, unidad TEXT, "
+            "tipo_operacion TEXT, estatus TEXT, despacho TEXT, actualizado TEXT)"
+        )
         # observaciones del monitoreo (una por unidad, como la columna OBSERVACIONES del Excel)
         con.execute("CREATE TABLE IF NOT EXISTS monitoreo_obs (eco TEXT PRIMARY KEY, texto TEXT, actualizado TEXT)")
         for col in ("estatus1", "estatus2", "estatus_actualizado",          # ESTATUS 1 y 2 manuales (como en el Excel)
@@ -646,6 +651,26 @@ def guardar_zam_todos(viajes):
 def leer_zam_todos():
     with conexion() as con:
         return pd.read_sql_query("SELECT * FROM zam_todos", con)
+
+
+def guardar_zam_reporte(filas):
+    """Guarda (o actualiza) cada viaje del reporte de ZAM en Excel: viaje, guia, unidad, tipo, estatus y despacho."""
+    ahora = AHORA_TXT()
+    with conexion() as con:
+        for d in filas:
+            desp = d.get("_despacho")
+            con.execute("INSERT OR REPLACE INTO zam_reporte (viaje, guia, unidad, tipo_operacion, estatus, despacho, "
+                        "actualizado) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        [d.get("num_viaje"), d.get("cp_cargado"), d.get("eco"), d.get("tipo_operacion"),
+                         d.get("_estatus"), str(desp)[:19] if desp else None, ahora])
+    guardar_meta("zam_reporte_ultimo", ahora)
+
+
+def leer_zam_reporte(desde, hasta):
+    """Viajes del reporte de ZAM con Fecha Despacho entre esos dias (incluidos)."""
+    with conexion() as con:
+        return pd.read_sql_query("SELECT * FROM zam_reporte WHERE substr(despacho, 1, 10) BETWEEN ? AND ?",
+                                 con, params=[str(desde), str(hasta)])
 
 
 def zam_ignorados():

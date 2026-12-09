@@ -781,6 +781,59 @@ def aplicar_flota(df, elegido):
     return df[ext] if elegido == FLOTAS[1] else df[~ext]
 
 
+def es_vacio(guia):
+    """Viaje VACÍO = su guía empieza con VC (VCCOP-..., VCDHL-..., VCPEP-...). Lo demás es cargado."""
+    return guia.fillna("").astype(str).str.strip().str.upper().str.startswith("VC")
+
+
+def panel_viajes_por_dia(dia, tipo_sel, flota_sel):
+    """Semana (lunes a domingo) del día elegido: viajes del e-PC contra viajes de ZAM, cargados y vacíos."""
+    lunes = dia - timedelta(days=dia.weekday())
+    dias = [lunes + timedelta(days=i) for i in range(7)]
+    dsem = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+    etiq = {str(d): ("▶ " if d == dia else "") + f"{dsem[d.weekday()]} {d:%d/%m}" for d in dias}
+
+    ep = calculos.todos_calculados()
+    f_v = ep["fecha_plan"].fillna("").astype(str)
+    ep = ep[(f_v >= str(dias[0])) & (f_v <= str(dias[-1]))]
+    if tipo_sel != "(Todos)":
+        ep = ep[ep["tipo_operacion"] == tipo_sel]
+    ep = aplicar_flota(ep, flota_sel)
+    ep = ep.assign(_d=ep["fecha_plan"].astype(str), _vc=es_vacio(ep["cp_cargado"]))
+
+    zr = bd.leer_zam_reporte(dias[0], dias[-1])
+    zr = zr[~zr["estatus"].fillna("").str.upper().str.startswith("CANCEL")].rename(columns={"unidad": "eco"})
+    if tipo_sel != "(Todos)":
+        zr = zr[zr["tipo_operacion"].fillna("").str.upper() == tipo_sel.upper()]
+    zr = aplicar_flota(zr, flota_sel)
+    zr = zr.assign(_d=zr["despacho"].astype(str).str[:10], _vc=es_vacio(zr["guia"]))
+
+    def fila(df, solo=None):
+        x = df if solo is None else df[df["_vc"] == solo]
+        c = x["_d"].value_counts()
+        return [int(c.get(str(d), 0)) for d in dias]
+    filas = {"e-PC · total": fila(ep), "e-PC · cargados": fila(ep, False), "e-PC · vacíos (VC)": fila(ep, True),
+             "ZAM · total": fila(zr), "ZAM · cargados": fila(zr, False), "ZAM · vacíos (VC)": fila(zr, True)}
+    filas["Diferencia cargados (ZAM − e-PC)"] = [a - b for a, b in zip(filas["ZAM · cargados"], filas["e-PC · cargados"])]
+    tabla = pd.DataFrame(filas, index=[etiq[str(d)] for d in dias]).T
+    tabla["SEMANA"] = tabla.sum(axis=1)
+    tabla.index.name = "VIAJES POR DÍA"
+
+    hoy = etiq[str(dia)]
+    with st.container(border=True):
+        st.markdown(f"**📅 Viajes por día · e-PC vs ZAM** · {dia:%d/%m/%Y}: e-PC **{tabla.at['e-PC · total', hoy]}** "
+                    f"({tabla.at['e-PC · cargados', hoy]} cargados, {tabla.at['e-PC · vacíos (VC)', hoy]} vacíos) · "
+                    f"ZAM **{tabla.at['ZAM · total', hoy]}** ({tabla.at['ZAM · cargados', hoy]} cargados, "
+                    f"{tabla.at['ZAM · vacíos (VC)', hoy]} vacíos)")
+        st.dataframe(tabla, height=36 * (len(tabla) + 1) + 4)
+        ult = bd.leer_meta("zam_reporte_ultimo")
+        st.caption("Vacío = guía que empieza con **VC**; cargados = total − vacíos. e-PC por DÍA PLAN; ZAM por "
+                   "*Fecha Despacho* del **reporte de viajes de ZAM** (sin cancelados), que se sube en 📚 Catálogos → "
+                   "🔗 Poner el plan de acuerdo con ZAM"
+                   + (f" · último reporte subido: {pd.Timestamp(ult):%d/%m/%Y %H:%M}." if ult else
+                      " · **aún no se ha subido ninguno**, por eso ZAM sale en 0."))
+
+
 def filtrar_estado(df, key):
     """Botones Todos / Pendientes / Finalizados / Cerrados con su conteo; devuelve solo los del botón elegido."""
     est = estado_viaje(df)
@@ -959,9 +1012,10 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
 
     estados = ["PROGRAMADO", "CARGANDO", "TRANSITO CARGADO", "DESCARGANDO"]
     f1 = st.columns(5)
-    f1[0].metric("Viajes", len(df), help="Los que se ven con el día, el tipo de operación y el estado elegidos.")
+    f1[0].metric("Viajes e-PC", len(df), help="Los que se ven con el día, el tipo de operación y el estado elegidos.")
     for col, e in zip(f1[1:], estados):
         col.metric(e.title(), int((df["estatus"] == e).sum()))
+    panel_viajes_por_dia(dia, tipo_sel, flota_sel)
     f2 = st.columns(6)
     f2[0].metric("Disponible (en plan)", disp_plan,
                  help="Unidades OPERANDO cuyo viaje ya se finalizó (✅), canceló (❌) o está DISPONIBLE.")
