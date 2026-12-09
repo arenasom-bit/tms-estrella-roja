@@ -927,7 +927,9 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
 
     flota = bd.leer_catalogo("unidades")
     n_externas = int(bd.externas(flota["eco"]).sum())
-    flota = flota[~bd.externas(flota["eco"])].reset_index(drop=True)     # proveedor externo (TT): va aparte
+    en_flota = bd.mascara_flota_propia(flota["eco"], ecos_ocupados)     # sin TT ni unidades que solo están en ZAM
+    n_fuera = int((~en_flota).sum()) - n_externas
+    flota = flota[en_flota].reset_index(drop=True)
     sit = flota["situacion"].fillna("").astype(str).str.strip().str.upper()
     flota["situacion"] = sit.where(sit != "", "OPERANDO")
     flota["_k"] = flota["eco"].astype(str).str.strip()
@@ -974,7 +976,9 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
     f2[5].metric("Movimiento sin viaje", mov_libres,
                  help="Unidades libres que Omnitracs ve en movimiento.")
     st.caption("La disponibilidad se calcula con toda la flota propia (no depende del filtro de tipo de operación"
-               + (f"; no cuenta las {n_externas} unidades TT de proveedor externo" if n_externas else "") + "). "
+               + (f"; no cuenta las {n_externas} unidades TT de proveedor externo" if n_externas else "")
+               + (f" ni {n_fuera} unidades del catálogo que no están en el Control de disponibilidad" if n_fuera > 0 else "")
+               + "). "
                "Marca ✅ para finalizar un viaje o ❌ para cancelarlo y la unidad queda libre al guardar.")
 
     with st.expander(f"🚚 Unidades disponibles ({len(libres)}) · {pct_disp:.1f}% de la flota"):
@@ -1395,7 +1399,7 @@ def _calcular_flota(dia):
     # --- universo: catálogo de unidades (+ unidades del plan que no estén en el catálogo)
     uni = bd.leer_catalogo("unidades")[["eco", "operador", "situacion"]].rename(
         columns={"operador": "operador_habitual"})
-    uni = uni[~bd.externas(uni["eco"])]                     # proveedor externo (TT): no se monitorea
+    uni = uni[bd.mascara_flota_propia(uni["eco"], abiertos["eco"])]   # sin TT ni unidades que solo están en ZAM
     faltan = abiertos[~abiertos["clave"].isin(uni["eco"].map(omnitracs.normalizar_alias))]
     if len(faltan):
         uni = pd.concat([uni, pd.DataFrame({"eco": faltan["eco"], "operador_habitual": None,

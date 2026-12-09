@@ -234,6 +234,29 @@ def externas(serie):
     """Serie de True/False: que ECO son de proveedor externo."""
     return serie.map(es_externa).astype(bool)
 
+
+def ecos_flota_propia():
+    """ECO (en MAYUSCULAS) de la flota propia = unidades del Control de disponibilidad que tienen OPERACION.
+    El catalogo trae ademas unidades que llegan solas de ZAM (nunca trabajan con nosotros): esas no cuentan.
+    Vacio si el Control de disponibilidad aun no se ha cargado (entonces cuenta todo el catalogo sin TT)."""
+    try:
+        with conexion() as con:
+            filas = con.execute("SELECT eco FROM dispo_unidades WHERE TRIM(COALESCE(operacion, '')) <> ''").fetchall()
+    except Exception:
+        return set()
+    return {str(f[0]).strip().upper() for f in filas if f[0]}
+
+
+def mascara_flota_propia(serie_eco, con_viaje=()):
+    """True para las unidades que se monitorean y cuentan en la disponibilidad: sin TT (proveedor externo) y que
+    esten en el Control de disponibilidad. Una unidad con viaje abierto en el plan tambien cuenta (esta trabajando)."""
+    k = serie_eco.fillna("").astype(str).str.strip().str.upper()
+    ok = ~externas(serie_eco)
+    propia = ecos_flota_propia()
+    if propia:
+        ok &= k.isin(propia | {str(e).strip().upper() for e in con_viaje if e})
+    return ok
+
 _MEMORIA_VIAJES = {"llave": None, "df": None, "fechas": None}
 _CANDADO_VIAJES = threading.Lock()
 
