@@ -268,8 +268,10 @@ perm = PERMISOS[rol]
 dia = st.sidebar.date_input("Día del plan", value=date.today(), format="DD/MM/YYYY")
 tipo_sel = st.sidebar.selectbox("Tipo de operación", ["(Todos)"] + bd.opciones_catalogo("tipos_operacion"))
 abiertos = st.sidebar.checkbox(
-    "Incluir viajes sin terminar de días anteriores", value=True,
-    help="Un viaje queda 'abierto' hasta que lo marques con ✅ (finalizado) o ❌ (cancelado), o su estatus sea DISPONIBLE.",
+    "Sumar viajes sin terminar de días anteriores", value=False, key="incluir_abiertos",
+    help=f"Apagado: la vista del día muestra SOLO los viajes con ese DÍA PLAN.  \n"
+         f"Encendido: agrega los viajes de los {cfg.DIAS_ATRAS_ABIERTOS} días anteriores que siguen abiertos "
+         "(sin ✅ finalizado, sin ❌ cancelado y sin estatus DISPONIBLE).",
 )
 
 
@@ -747,12 +749,37 @@ def autoguardado():
 
 
 # ================================================================== PLAN DEL DÍA
-PERIODOS = ["📅 Día", "🗓️ 3 semanas", "🗓️ Mes"]
+ESTADOS_VIAJE = ["Todos", "⏳ Pendientes", "✅ Finalizados", "🔒 Cerrados"]
+
+
+def estado_viaje(df):
+    """Cada viaje cae en UNO solo:  ✅ Finalizado (tiene la palomita) · 🔒 Cerrado (❌ cancelado o
+    liberado como DISPONIBLE sin palomita) · ⏳ Pendiente (todo lo demás: sigue abierto)."""
+    fin = df["finalizado"].fillna(False).astype(bool)
+    cerr = df["estatus"].isin(ESTATUS_CERRADOS) & ~fin
+    return pd.Series("⏳ Pendientes", index=df.index).mask(fin, "✅ Finalizados").mask(cerr, "🔒 Cerrados")
+
+
+def filtrar_estado(df, key):
+    """Botones Todos / Pendientes / Finalizados / Cerrados con su conteo; devuelve solo los del botón elegido."""
+    est = estado_viaje(df)
+    cuenta = est.value_counts()
+    etiqueta = lambda o: f"{o} ({len(df) if o == 'Todos' else int(cuenta.get(o, 0))})"
+    elegido = st.radio("Estado del viaje", ESTADOS_VIAJE, horizontal=True, key=key, format_func=etiqueta,
+                       help="⏳ Pendientes: siguen abiertos.  \n✅ Finalizados: tienen la palomita ✅.  \n"
+                            "🔒 Cerrados: ❌ cancelados o liberados como DISPONIBLE sin palomita.")
+    return df if elegido == "Todos" else df[est == elegido]
+
+
+PERIODOS = ["📅 Día", "📆 Semana", "🗓️ 3 semanas", "🗓️ Mes"]
 
 
 def rango_periodo(dia, periodo):
-    """3 semanas = la anterior, la actual y la siguiente (lunes a domingo) · Mes = el mes del día elegido."""
+    """Semana = lunes a domingo del día elegido · 3 semanas = la anterior, la actual y la siguiente · Mes = el mes."""
     if periodo == PERIODOS[1]:
+        lunes = dia - timedelta(days=dia.weekday())
+        return lunes, lunes + timedelta(days=6)
+    if periodo == PERIODOS[2]:
         lunes = dia - timedelta(days=dia.weekday())
         return lunes - timedelta(days=7), lunes + timedelta(days=13)
     ini = dia.replace(day=1)
@@ -775,6 +802,11 @@ def vista_periodo(dia, periodo, tipo_sel):
                "en *Día del plan* (barra de la izquierda).")
     if df.empty:
         st.info("No hay viajes en estas fechas.")
+        return
+    cerr = df["estatus"].isin(ESTATUS_CERRADOS)
+    df = filtrar_estado(df, "estado_periodo")
+    if df.empty:
+        st.info("No hay viajes con ese estado en estas fechas.")
         return
     cerr = df["estatus"].isin(ESTATUS_CERRADOS)
     k = st.columns(5)
@@ -832,6 +864,27 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
     if tipo_sel != "(Todos)":
         df = df[df["tipo_operacion"] == tipo_sel].reset_index(drop=True)
 
+    # --- de dónde salen los viajes que se ven (se calcula cada vez: cambia con el día, el tipo y la casilla) ---
+    del_dia = df[df["fecha_plan"] == str(dia)]
+    previos = cargar_plan(dia, True)
+    if tipo_sel != "(Todos)":
+        previos = previos[previos["tipo_operacion"] == tipo_sel]
+    previos = previos[previos["fecha_plan"] != str(dia)]
+    if abiertos:
+        por_dia = (previos.groupby("fecha_plan").size().sort_index(ascending=False)
+                   .rename(lambda f: f"{pd.Timestamp(f):%d/%m}"))
+        detalle = " · ".join(f"{d}: {n}" for d, n in por_dia.items())
+        st.info(f"📌 Ves **{len(df)} viajes** = **{len(del_dia)}** con DÍA PLAN {dia:%d/%m/%Y} "
+                f"+ **{len(previos)}** abiertos de días anteriores"
+                + (f" ({detalle})" if detalle else "")
+                + ".  \nPara ver solo los del día, apaga *Sumar viajes sin terminar de días anteriores* (barra izquierda).")
+    else:
+        st.caption(f"📌 Vista diaria: **{len(del_dia)} viajes** con DÍA PLAN {dia:%d/%m/%Y}."
+                   + (f"  Además hay **{len(previos)}** viajes de los {cfg.DIAS_ATRAS_ABIERTOS} días anteriores "
+                      "que siguen abiertos: para verlos aquí activa *Sumar viajes sin terminar de días anteriores* "
+                      "(barra izquierda)." if len(previos) else ""))
+    df = filtrar_estado(df, "estado_dia").reset_index(drop=True)
+
     # --- DISPONIBILIDAD DE LA FLOTA (siempre con toda la flota, sin filtrar por tipo) ---
     # Una unidad esta LIBRE si esta OPERANDO en el catalogo y no tiene un viaje abierto:
     #   - viaje con ✅ finalizado, ❌ cancelado o estatus DISPONIBLE  -> libre (esta en el plan)
@@ -872,7 +925,7 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
 
     estados = ["PROGRAMADO", "CARGANDO", "TRANSITO CARGADO", "DESCARGANDO"]
     f1 = st.columns(5)
-    f1[0].metric("Viajes", len(df))
+    f1[0].metric("Viajes", len(df), help="Los que se ven con el día, el tipo de operación y el estado elegidos.")
     for col, e in zip(f1[1:], estados):
         col.metric(e.title(), int((df["estatus"] == e).sum()))
     f2 = st.columns(6)
@@ -956,7 +1009,7 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
             "remolque_1": [r for r in bd.opciones_catalogo("remolques") if ctx_plan.remolque_asignable(r)],
         }
 
-        ctx_key = f"{dia}|{rol}|{tipo_sel}|{abiertos}|{st.session_state.get('filtro_pendientes')}|{st.session_state.version}"
+        ctx_key = f"{dia}|{rol}|{tipo_sel}|{abiertos}|{st.session_state.get('filtro_pendientes')}|{st.session_state.get('estado_dia')}|{st.session_state.version}"
         pend_previo = st.session_state.get("plan_pend")
         if pend_previo and pend_previo["ctx"] != ctx_key and abrir_dialogo():   # cambio de dia/tipo/filtro sin guardar
             preguntar_guardar_plan()
@@ -2563,7 +2616,7 @@ if "exp" in T and _abierta("exp"):
     if periodo_exp == opciones_exp[0]:
         rango = (dia, dia)
     elif periodo_exp == opciones_exp[1]:
-        rango = rango_periodo(dia, PERIODOS[2])
+        rango = rango_periodo(dia, PERIODOS[3])
     elif periodo_exp == opciones_exp[2]:
         rango = (date(dia.year, 1, 1), date(dia.year, 12, 31))
     elif periodo_exp == opciones_exp[3]:
