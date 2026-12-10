@@ -32,7 +32,7 @@ import sys as _sys
 _MODULOS_TMS = ["configuracion", "columnas", "nube", "base_datos", "vistas_monitoreo", "calculos", "conciliacion", "reglas", "estilo",
                 "omnitracs", "zam", "estatus_clientes", "respaldos", "importar_plan", "usuarios_excel", "catalogos_excel",
                 "operativo", "coherencia", "paradas", "zam_excel",
-                "dyr", "flota", "mantenimiento", "disponibilidad"]
+                "dyr", "flota", "mantenimiento", "memoria", "estatus_unidad", "roles_plan", "disponibilidad"]
 
 
 def _recargar_modulos_cambiados():
@@ -68,6 +68,8 @@ import paradas
 import zam_excel
 import dyr
 import disponibilidad
+import estatus_unidad as eu
+import roles_plan
 import flota
 import mantenimiento
 import reglas
@@ -309,17 +311,65 @@ def una_por_eco(pos):
     return con_clave.drop_duplicates("clave", keep="last")
 
 
-def claves_visibles(rol):
+_COL = {c.clave: c for c in COLUMNAS}
+
+
+def puede_capturar(rol, clave, tipo=None):
+    """¿Ese perfil captura esa columna en ese tipo de operación? Manda el RENGLÓN 1 de la pestaña del Excel
+    (OPS / ATC / TDC / FORMULADO, ver roles_plan.py); si la pestaña no tiene esa columna, la regla general del e-PC."""
+    c = _COL.get(clave)
+    if c is None or c.rol == "AUTO":
+        return False
+    if c.rol == "TODOS":
+        return True
+    r = roles_plan.ROLES_DEL_TIPO.get(tipo or "")
+    if r and clave in r:
+        return rol in r[clave]
+    return c.rol == rol
+
+
+def claves_visibles(rol, tipo="(Todos)"):
+    """Con un tipo de operación elegido se ven las columnas de SU pestaña del Excel (como al entrar a la hoja)."""
+    hoja = roles_plan.COLUMNAS_DEL_TIPO.get(tipo or "")
+    if hoja:
+        quiero = set(hoja) | set(CONTEXTO) | set(claves_editables(rol, tipo)) | {"estatus", "tiempo_carga", "tiempo_descarga",
+                                                                               "tiempo_transito", "estadia"}
+        return [c.clave for c in COLUMNAS if c.clave in quiero]
     if rol in ("TODOS", "JEFE OPS", "SUPER TC"):
         return [c.clave for c in COLUMNAS]
-    return [c.clave for c in COLUMNAS if c.rol == rol or c.clave in CONTEXTO]
+    return [c.clave for c in COLUMNAS if c.clave in CONTEXTO or c.clave in claves_editables(rol, tipo)]
 
 
-def claves_editables(rol):
-    """Columnas que el perfil puede editar. TODOS = solo consulta (ninguna)."""
+def claves_editables(rol, tipo="(Todos)"):
+    """Columnas que el perfil puede editar (renglón 1 del Excel de cada cliente). TODOS = solo consulta (ninguna).
+    Con (Todos): las que captura en ALGÚN cliente; al guardar se revisa viaje por viaje (permisos_por_viaje)."""
     if not PERMISOS[rol]["editar"]:
         return []
-    return [c.clave for c in COLUMNAS if c.rol != "AUTO" and c.rol in (rol, "TODOS")]
+    if tipo in roles_plan.ROLES_DEL_TIPO:
+        return [c.clave for c in COLUMNAS if puede_capturar(rol, c.clave, tipo)]
+    return [c.clave for c in COLUMNAS if puede_capturar(rol, c.clave)
+            or any(puede_capturar(rol, c.clave, t) for t in roles_plan.ROLES_DEL_TIPO)]
+
+
+def permisos_por_viaje(base, editado, rol):
+    """Errores si alguien cambió una columna que en el Excel de ESE cliente captura otro perfil."""
+    if base is None or not len(base):
+        return []
+    tipos = {c.clave: c.tipo for c in COLUMNAS}
+    orig = base.set_index("id")
+    errores = []
+    for _, f in editado.iterrows():
+        if pd.isna(f.get("id")) or int(f["id"]) not in orig.index:
+            continue
+        o = orig.loc[int(f["id"])]
+        tipo = f.get("tipo_operacion") or o.get("tipo_operacion")
+        for k in f.index:
+            if k in tipos and k in o.index and bd.normalizar(f[k], tipos[k]) != bd.normalizar(o[k], tipos[k]) \
+                    and not puede_capturar(rol, k, tipo):
+                quien_ = "/".join(x.replace("TC", "TDC (Torre)") for x in roles_plan.ROLES_DEL_TIPO.get(tipo, {}).get(k, [_COL[k].rol]))
+                errores.append(f"Viaje #{int(f['id'])} ({tipo}): **{TITULO_POR_CLAVE[k]}** lo captura **{quien_}** en esa "
+                               "pestaña del plan. No se guardó.")
+    return errores
 
 
 def con_usados(opciones, serie):
@@ -645,7 +695,7 @@ AUTOGUARDADO_MIN = getattr(cfg, "AUTOGUARDADO_MIN", 5)
 
 def guardar_plan_pendiente(p, quien, automatico=False):
     """p = {'base', 'editado', 'dia', 'tipo', 'claves'}. Devuelve (True, (resumen, n_finalizados)) o (False, errores)."""
-    errores = reglas.validar_editor(p["base"], p["editado"])
+    errores = reglas.validar_editor(p["base"], p["editado"]) + permisos_por_viaje(p["base"], p["editado"], rol)
     if errores:
         return False, errores
     defaults = {} if p["tipo"] == "(Todos)" else {"tipo_operacion": p["tipo"]}
@@ -786,6 +836,98 @@ def es_vacio(guia):
     return guia.fillna("").astype(str).str.strip().str.upper().str.startswith("VC")
 
 
+# ---------------------------------------------------------- disponibilidad: tabla y panel de VENTA (también en el Plan)
+TIT_VENTA = {"venta": "VENTA", "alerta": "⚠️ ALERTA", "etapa": "ETAPA (e-PC)", "sale": "SALIDA", "ve_epc": "LO QUE VE EL e-PC",
+             "zam_ultimo": "ÚLTIMO VIAJE ZAM", "estatus": "ESTATUS FINAL"}
+
+
+def _cfg_dispo(puede, hoja_sel):
+    lock = not puede
+    circ = disponibilidad.circuitos()["nombre"].tolist()
+    return {
+        "venta": st.column_config.TextColumn("VENTA 🔒", disabled=True, width="medium",
+                                             help="✅ PARA VENDER: Ops dice DISPONIBLE y nada lo contradice. "
+                                                  "🟡 LIBRE EN SU CIRCUITO: Ops dice EN SERVICIO pero hoy no trae viaje. "
+                                                  "🔴 REVISAR: no cuadra Ops con plan / torre / ZAM."),
+        "alerta": st.column_config.TextColumn("⚠️ ALERTA 🔒", disabled=True, width="large"),
+        "operacion": st.column_config.SelectboxColumn("OPERACIÓN", options=disponibilidad.OPERACIONES, disabled=lock),
+        "gerencia": st.column_config.TextColumn("GERENCIA", disabled=lock),
+        "operador": st.column_config.SelectboxColumn("OPERADOR", options=bd.opciones_catalogo("operadores", "nombre"),
+                                                     disabled=lock, width="medium"),
+        "estatus_operador": st.column_config.SelectboxColumn("ESTATUS OP", options=ESTATUS_OPERADOR, disabled=lock),
+        "regresa": st.column_config.DateColumn("REGRESA", format="DD/MM/YYYY", disabled=lock,
+                                               help="Ese día el operador vuelve solo a ACTIVO"),
+        "segmento": st.column_config.SelectboxColumn("SEGMENTO", options=disponibilidad.SEGMENTOS, disabled=lock),
+        "circuito": st.column_config.SelectboxColumn("CIRCUITO", options=circ, disabled=lock, width="medium",
+                                                     help="Si no existe, el JEFE OPS lo da de alta en ➕ Nuevo circuito"),
+        "eco": st.column_config.TextColumn("ECO", disabled=True),
+        "estatus_ops": st.column_config.SelectboxColumn("ESTATUS ✏️" if puede else "ESTATUS", options=disponibilidad.ESTATUS_OPS,
+                                                        disabled=lock, help="OPS MANDA: lo que pongas aquí es lo que ve ATC"),
+        "modalidad": st.column_config.SelectboxColumn("MODALIDAD", options=disponibilidad.MODALIDADES, disabled=lock),
+        "r1": st.column_config.TextColumn("R1" if hoja_sel not in ("PEPSICO DEDICADO",) else "REMOLQUE", disabled=lock),
+        "est_r1": st.column_config.SelectboxColumn("ESTATUS R1", options=disponibilidad.ESTATUS_REMOLQUE, disabled=lock),
+        "dolly": st.column_config.TextColumn("DO", disabled=lock),
+        "est_do": st.column_config.SelectboxColumn("ESTATUS DO", options=disponibilidad.ESTATUS_REMOLQUE, disabled=lock),
+        "r2": st.column_config.TextColumn("R2", disabled=lock),
+        "est_r2": st.column_config.SelectboxColumn("ESTATUS R2", options=disponibilidad.ESTATUS_REMOLQUE, disabled=lock),
+        "sensores": st.column_config.TextColumn("SENSORES", disabled=lock),
+        "gps": st.column_config.TextColumn("GPS", disabled=lock),
+        "ubicacion": st.column_config.TextColumn("UBICACIÓN", disabled=lock, width="medium"),
+        "cliente": st.column_config.TextColumn("CLIENTE", disabled=lock),
+        "estatus_servicio": st.column_config.TextColumn("ESTATUS DEL SERVICIO", disabled=lock),
+        "tipo_caja": st.column_config.TextColumn("TIPO DE CAJA", disabled=lock),
+        "n924": st.column_config.TextColumn("924", disabled=lock),
+        "circuito_eco": st.column_config.TextColumn("CIRCUITO ECO", disabled=lock),
+        "circuito_caja": st.column_config.TextColumn("CIRCUITO CAJA", disabled=lock),
+        "camara": st.column_config.TextColumn("CÁMARA", disabled=lock),
+        "transito": st.column_config.TextColumn("TRÁNSITO", disabled=lock),
+        "comentarios": st.column_config.TextColumn("COMENTARIOS", disabled=lock, width="large"),
+        "jefe": st.column_config.TextColumn("JEFE / COOR", disabled=lock),
+        "estatus": st.column_config.TextColumn("ESTATUS FINAL 🔒", disabled=True,
+                                               help="El de Ops; si la unidad está en TALLER, CORRALÓN... manda eso"),
+        "etapa": st.column_config.TextColumn("ETAPA (e-PC) 🔒", disabled=True),
+        "sale": st.column_config.TextColumn("SALIDA 🔒", disabled=True, help="Coppel y quien documenta antes: cuándo sale"),
+        "ve_epc": st.column_config.TextColumn("LO QUE VE EL e-PC 🔒", disabled=True, width="medium"),
+        "zam_ultimo": st.column_config.TextColumn("ÚLTIMO VIAJE ZAM 🔒", disabled=True, width="medium"),
+        "modificado_por": st.column_config.TextColumn("ÚLTIMO CAMBIO 🔒", disabled=True),
+    }
+
+
+def panel_venta(datos_d, para="ATC"):
+    """Lo que ATC necesita para vender sin preguntar: cuántas hay y cuáles (por operación / circuito / modalidad)."""
+    base = datos_d[datos_d["hoja"].notna()] if "hoja" in datos_d.columns else datos_d
+    cuenta = base["venta"].value_counts()
+    k = st.columns(6)
+    for col, (v, ayuda) in zip(k, [(eu.PARA_VENDER, "Ops dice DISPONIBLE y nada lo contradice: se puede vender ya"),
+                                   (eu.LIBRE_CIRCUITO, "Ops dice EN SERVICIO pero hoy no trae viaje: pregunta a su jefe"),
+                                   (eu.TRABAJANDO, "Con viaje (plan, torre o ZAM)"),
+                                   (eu.REVISAR, "Ops y plan / torre / ZAM no cuadran: Ops lo revisa"),
+                                   (eu.SIN_OPERADOR, "Sin operador titular o de descanso / vacaciones"),
+                                   (eu.NO_DISPONIBLE, "Taller, corralón, siniestro, inactiva, DYR...")]):
+        col.metric(v, int(cuenta.get(v, 0)), help=ayuda)
+    pv = base[base["venta"] == eu.PARA_VENDER]
+    if len(pv):
+        st.success("**Para vender ahora:** " + " · ".join(
+            f"**{e}** ({m or '—'}, {c or '—'})" for e, m, c in zip(pv["eco"], pv["modalidad"], pv["circuito"])))
+    else:
+        st.info("Ahora mismo **no hay unidades PARA VENDER** según Ops. Las 🟡 libres en su circuito se pueden pedir a su jefe.")
+    with st.expander("📊 Resumen de unidades (operación × estatus) y quién está libre", expanded=False):
+        c1, c2 = st.columns(2)
+        c1.caption("Por **VENTA** (lo que ve ATC)")
+        c1.dataframe(disponibilidad.resumen_venta(base), use_container_width=True)
+        c2.caption("Por **ESTATUS** (como RESUMEN GRAL del Excel)")
+        c2.dataframe(disponibilidad.resumen(base), use_container_width=True)
+        libres = disponibilidad.disponibles_para_vender(base)
+        if len(libres):
+            st.dataframe(libres[["venta", "eco", "modalidad", "circuito", "operacion", "operador", "jefe", "zam_ultimo",
+                                 "comentarios"]].rename(columns={"venta": "VENTA", "eco": "ECO", "modalidad": "MODALIDAD",
+                                                                 "circuito": "CIRCUITO", "operacion": "OPERACIÓN",
+                                                                 "operador": "OPERADOR", "jefe": "JEFE",
+                                                                 "zam_ultimo": "ÚLTIMO VIAJE ZAM",
+                                                                 "comentarios": "COMENTARIOS"}),
+                         hide_index=True, use_container_width=True)
+
+
 def panel_viajes_por_dia(dia, tipo_sel, flota_sel):
     """Semana (lunes a domingo) del día elegido: viajes del e-PC contra viajes de ZAM, cargados y vacíos."""
     lunes = dia - timedelta(days=dia.weekday())
@@ -822,18 +964,25 @@ def panel_viajes_por_dia(dia, tipo_sel, flota_sel):
     tabla.index.name = "VIAJES POR DÍA"
 
     hoy = etiq[str(dia)]
-    with st.container(border=True):
-        st.markdown(f"**📅 Viajes por día · e-PC vs ZAM** · {dia:%d/%m/%Y}: e-PC **{tabla.at['e-PC · total', hoy]}** "
-                    f"({tabla.at['e-PC · cargados', hoy]} cargados, {tabla.at['e-PC · vacíos (VC)', hoy]} vacíos) · "
-                    f"ZAM **{tabla.at['ZAM · total', hoy]}** ({tabla.at['ZAM · cargados', hoy]} cargados, "
-                    f"{tabla.at['ZAM · vacíos (VC)', hoy]} vacíos)")
+    ult = bd.leer_meta("zam_reporte_ultimo")
+    c_e, c_z = st.columns(2)
+    with c_e.container(border=True):
+        st.metric(f"📋 Viajes e-PC · {dia:%d/%m}", int(tabla.at["e-PC · total", hoy]),
+                  help="Viajes del plan con ese DÍA PLAN (vacío = guía que empieza con VC)")
+        st.caption(f"🚚 **{tabla.at['e-PC · cargados', hoy]}** cargados · 🟤 **{tabla.at['e-PC · vacíos (VC)', hoy]}** vacíos"
+                   f" · semana **{tabla.at['e-PC · total', 'SEMANA']}**")
+    with c_z.container(border=True):
+        dif = int(tabla.at["Diferencia cargados (ZAM − e-PC)", hoy])
+        st.metric(f"🔗 Viajes ZAM · {dia:%d/%m}", int(tabla.at["ZAM · total", hoy]),
+                  delta=(f"{dif:+d} cargados vs e-PC" if dif else "cuadra con e-PC"),
+                  delta_color="off" if dif == 0 else "inverse",
+                  help="Reporte de viajes de ZAM por Fecha Despacho (sin cancelados). Se sube en 📚 Catálogos → "
+                       "🔗 Poner el plan de acuerdo con ZAM" + (f" · último: {pd.Timestamp(ult):%d/%m %H:%M}" if ult else
+                                                              " · aún no se ha subido ninguno"))
+        st.caption(f"🚚 **{tabla.at['ZAM · cargados', hoy]}** cargados · 🟤 **{tabla.at['ZAM · vacíos (VC)', hoy]}** vacíos"
+                   f" · semana **{tabla.at['ZAM · total', 'SEMANA']}**")
+    with st.expander("📅 Ver la semana día por día (e-PC vs ZAM)", expanded=False):
         st.dataframe(tabla, height=36 * (len(tabla) + 1) + 4)
-        ult = bd.leer_meta("zam_reporte_ultimo")
-        st.caption("Vacío = guía que empieza con **VC**; cargados = total − vacíos. e-PC por DÍA PLAN; ZAM por "
-                   "*Fecha Despacho* del **reporte de viajes de ZAM** (sin cancelados), que se sube en 📚 Catálogos → "
-                   "🔗 Poner el plan de acuerdo con ZAM"
-                   + (f" · último reporte subido: {pd.Timestamp(ult):%d/%m/%Y %H:%M}." if ult else
-                      " · **aún no se ha subido ninguno**, por eso ZAM sale en 0."))
 
 
 def filtrar_estado(df, key):
@@ -907,7 +1056,7 @@ def vista_periodo(dia, periodo, tipo_sel):
     cal.index.name = "TIPO DE OPERACIÓN"
     st.markdown("**Viajes por día**")
     st.dataframe(cal, height=min(38 * (len(cal) + 1), 420))
-    visibles = ["fecha_plan"] + claves_visibles(rol)
+    visibles = ["fecha_plan"] + claves_visibles(rol, tipo_sel)
     st.markdown(f"**Todos los viajes ({len(df)})**")
     st.dataframe(df, column_order=visibles, column_config=config_columnas(visibles, df), hide_index=True, height=520)
     salida = df[[c for c in visibles if c in df.columns]].rename(columns={**TITULO_POR_CLAVE, "fecha_plan": "DÍA PLAN"})
@@ -953,6 +1102,7 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
             st.toast(f"✅ {n_auto} viaje(s) tenían todos sus tiempos y se finalizaron solos. "
                      "Su unidad y operador ya están disponibles.", icon="🏁")
     df_total = cargar_plan(dia, abiertos)          # todo el plan (sin filtrar por tipo)
+    plan_flota = cargar_plan(dia, True)            # para conciliar ecos de ZAM con el plan
     df = df_total
     if tipo_sel != "(Todos)":
         df = df[df["tipo_operacion"] == tipo_sel].reset_index(drop=True)
@@ -984,85 +1134,32 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
     with fc[1]:
         df = filtrar_estado(df, "estado_dia").reset_index(drop=True)
 
-    # --- DISPONIBILIDAD DE LA FLOTA (siempre con toda la flota, sin filtrar por tipo) ---
-    # Una unidad esta LIBRE si esta OPERANDO en el catalogo y no tiene un viaje abierto:
-    #   - viaje con ✅ finalizado, ❌ cancelado o estatus DISPONIBLE  -> libre (esta en el plan)
-    #   - sin viaje en el plan                                         -> libre (solo catalogo)
-    plan_flota = cargar_plan(dia, True)
-    plan_flota["_k"] = plan_flota["eco"].fillna("").astype(str).str.strip()
-    ecos_en_plan = set(plan_flota.loc[plan_flota["_k"] != "", "_k"])
-    ecos_ocupados = set(plan_flota.loc[(plan_flota["_k"] != "")
-                                       & (~plan_flota["estatus"].isin(ESTATUS_CERRADOS)), "_k"])
-
-    flota = bd.leer_catalogo("unidades")
-    n_externas = int(bd.externas(flota["eco"]).sum())
-    en_flota = bd.mascara_flota_propia(flota["eco"], ecos_ocupados)     # sin TT ni unidades que solo están en ZAM
-    n_fuera = int((~en_flota).sum()) - n_externas
-    flota = flota[en_flota].reset_index(drop=True)
-    sit = flota["situacion"].fillna("").astype(str).str.strip().str.upper()
-    flota["situacion"] = sit.where(sit != "", "OPERANDO")
-    flota["_k"] = flota["eco"].astype(str).str.strip()
-    zam_activos = reglas.Contexto().ecos_activos_zam()          # ECO con viaje 'open' en ZAM
-    flota_zam = flota["_k"].str.upper().isin(zam_activos)
-    en_dyr = flota["_k"].str.upper().isin(set(dyr.bloqueados()["eco"]))           # devolución DYR sin liberar
-    ausentes = disponibilidad.operadores_no_disponibles()                     # Disponibilidad: descanso, vacaciones...
-    op_fuera = flota["operador"].map(lambda o: bool(reglas._k(o)) and reglas._k(o) in ausentes)
-    libres = flota[(flota["situacion"] == "OPERANDO") & (~flota["_k"].isin(ecos_ocupados))
-                   & (~flota_zam) & (~en_dyr) & (~op_fuera)].copy()
-    libres["motivo"] = libres["_k"].map(lambda k: "Terminó o canceló su viaje" if k in ecos_en_plan
-                                        else "Sin viaje en el plan")
-    disp_plan = int((libres["motivo"] != "Sin viaje en el plan").sum())
-    disp_cat = int((libres["motivo"] == "Sin viaje en el plan").sum())
-    total_flota = len(flota)
-    pct_disp = (len(libres) / total_flota * 100) if total_flota else 0.0
-    operando = int((flota["situacion"] == "OPERANDO").sum())
-    pct_operando = (len(libres) / operando * 100) if operando else 0.0
-
-    # --- EN MOVIMIENTO: unidades que Omnitracs reporta con velocidad (aunque la ignicion diga apagado) ---
-    norm = omnitracs.normalizar_alias
-    pos_eco = una_por_eco(posiciones_por_eco(df["eco"].dropna().tolist()))
-    claves_plan = {norm(e) for e in df["eco"].dropna() if str(e).strip()}
-    claves_libres = {norm(e) for e in libres["eco"]}
-    mov_plan = int((pos_eco["clave"].isin(claves_plan) & pos_eco["en_mov"]).sum())
-    mov_libres = int((pos_eco["clave"].isin(claves_libres) & pos_eco["en_mov"]).sum())
-
+    # --- UNIDADES: la disponibilidad del Control (Ops manda) cruzada con plan, torre y ZAM — la misma de 🟢 Disponibilidad
     estados = ["PROGRAMADO", "CARGANDO", "TRANSITO CARGADO", "DESCARGANDO"]
     f1 = st.columns(5)
     f1[0].metric("Viajes e-PC", len(df), help="Los que se ven con el día, el tipo de operación y el estado elegidos.")
     for col, e in zip(f1[1:], estados):
         col.metric(e.title(), int((df["estatus"] == e).sum()))
     panel_viajes_por_dia(dia, tipo_sel, flota_sel)
-    f2 = st.columns(6)
-    f2[0].metric("Disponible (en plan)", disp_plan,
-                 help="Unidades OPERANDO cuyo viaje ya se finalizó (✅), canceló (❌) o está DISPONIBLE.")
-    f2[1].metric("Disponible (catálogo)", disp_cat,
-                 help="Unidades OPERANDO del catálogo que no aparecen en el plan de carga.")
-    f2[2].metric("Total disponibles", len(libres))
-    f2[3].metric("% Disponibilidad", f"{pct_disp:.1f}%",
-                 help=f"{len(libres)} unidades libres de {total_flota} en toda la flota. "
-                      f"Sobre las {operando} que están OPERANDO: {pct_operando:.1f}%.")
-    f2[4].metric("En movimiento (plan)", mov_plan,
-                 help=f"Unidades del plan con {getattr(cfg, 'VELOCIDAD_MINIMA_MOVIMIENTO', 1)} km/h o más.")
-    f2[5].metric("Movimiento sin viaje", mov_libres,
-                 help="Unidades libres que Omnitracs ve en movimiento.")
-    st.caption("La disponibilidad se calcula con toda la flota propia (no depende del filtro de tipo de operación"
-               + (f"; no cuenta las {n_externas} unidades TT de proveedor externo" if n_externas else "")
-               + (f" ni {n_fuera} unidades del catálogo que no están en el Control de disponibilidad" if n_fuera > 0 else "")
-               + "). "
-               "Marca ✅ para finalizar un viaje o ❌ para cancelarlo y la unidad queda libre al guardar.")
-
-    with st.expander(f"🚚 Unidades disponibles ({len(libres)}) · {pct_disp:.1f}% de la flota"):
-        resumen = " · ".join(f"{x.title()}: {int((flota['situacion'] == x).sum())}" for x in SITUACIONES)
-        st.caption("Flota por situación → " + resumen
-                   + f" · En viaje e-PC: {len(ecos_ocupados & set(flota['_k']))}"
-                   + f" · Con viaje abierto en ZAM: {int(flota_zam.sum())}"
-                   + f" · Operador titular ausente (🟢 Disponibilidad): {int((op_fuera & (flota['situacion'] == 'OPERANDO')).sum())}")
-        st.dataframe(libres[["eco", "operador", "motivo"]].rename(
-            columns={"eco": "ECO", "operador": "OPERADOR HABITUAL", "motivo": "MOTIVO"}), hide_index=True)
+    with st.container(border=True):
+        st.markdown("**🚛 Unidades de la flota propia** · ESTATUS de Ops (Control de disponibilidad) cruzado con plan, "
+                    "torre y ZAM — **✅ PARA VENDER = se puede vender sin preguntar**")
+        try:
+            dispo_plan = disponibilidad.tabla()
+            panel_venta(dispo_plan)
+            libres_k = {omnitracs.normalizar_alias(e) for e in disponibilidad.disponibles_para_vender(dispo_plan)["eco"]}
+            pos_eco = una_por_eco(posiciones_por_eco(dispo_plan["eco"].tolist()))
+            mov_libres = pos_eco[pos_eco["clave"].isin(libres_k) & pos_eco["en_mov"]]["clave"].tolist()
+            if mov_libres:
+                st.warning(f"🚨 Omnitracs ve **en movimiento** {len(mov_libres)} unidades que Ops tiene libres: "
+                           f"{', '.join(mov_libres)}. Revisen si traen viaje.")
+        except Exception as e:
+            st.warning(f"No se pudo armar la disponibilidad: {e}")
+    st.caption("Marca ✅ para finalizar un viaje o ❌ para cancelarlo y la unidad queda libre al guardar.")
 
     # ------------------------------------------------------------ tabla del plan
-    claves_ed = claves_editables(rol)
-    visibles = ["fecha_plan"] + claves_visibles(rol)
+    claves_ed = claves_editables(rol, tipo_sel)
+    visibles = ["fecha_plan"] + claves_visibles(rol, tipo_sel)
     deshabilitadas = ["fecha_plan", "ficha"] + [c.clave for c in COLUMNAS if c.clave not in claves_ed]
 
     if perm["editar"]:
@@ -1355,7 +1452,7 @@ if "nuevo" in T and _abierta("nuevo"):
 # Reemplaza el Excel de seguimiento: todo sale del plan de carga + ZAM + Omnitracs.
 ESTATUS1 = {"DISPONIBLE": "⚪ DISPONIBLE", "PROGRAMADO": "🟡 ASIGNADO", "CARGANDO": "🟠 EN CARGA",
             "TRANSITO CARGADO": "🔵 CARGADO", "DESCARGANDO": "🟣 EN DESCARGA"}
-ESTATUS1_EXTRA = ["🟤 VACÍO", "↩️ DEVOLUCIÓN", "🤝 PRÉSTAMO", "😴 SIN OPERADOR"]          # los que el Excel tenía y no son automáticos
+ESTATUS1_EXTRA = ["🟠 CARGADA – ESPERA SALIDA", "🟤 VACÍO", "↩️ DEVOLUCIÓN", "🤝 PRÉSTAMO", "😴 SIN OPERADOR"]          # los que el Excel tenía y no son automáticos
 AUTOMATICO = "🔄 AUTOMÁTICO"
 # Estos estatus viven en el catálogo de Vehículos (SITUACIÓN): al elegirlos allá también cambia, y la unidad no se puede asignar
 ESTATUS1_SITUACION = {"CORRALON": "🚫 CORRALÓN", "TALLER": "🔧 TALLER", "SINIESTRO": "🚨 SINIESTRO",
@@ -1490,7 +1587,8 @@ def _calcular_flota(dia):
     t = uni.merge(pos, on="clave", how="left")
     cols_viaje = ["clave", "id", "pedido", "num_viaje", "operador", "nomina", "tipo_operacion", "cliente", "origen", "destino",
                   "localidad_destino", "remolque_1", "sello_1", "sello_2", "inicio_ruta",
-                  "estatus", "cita_carga", "llegada_carga", "cita_descarga", "llegada_descarga", "estadia"]
+                  "estatus", "cita_carga", "llegada_carga", "cita_descarga", "llegada_descarga", "estadia",
+                  "cita_salida", "salida_carga"]
     t = t.merge(abiertos[cols_viaje].rename(columns={"estatus": "estatus_viaje", "operador": "operador_viaje"}),
                 on="clave", how="left")
     t["_viaje"] = t["id"].notna()
@@ -1569,6 +1667,23 @@ def _calcular_flota(dia):
         return ESTATUS1["DISPONIBLE"]
     t["estatus1"] = t.apply(estatus1, axis=1)
     t["_sin_pos"] = t["alias"].isna()
+    # --- COPPEL (y quien documenta antes): carga hoy y SALE hasta la noche / mañana -> la torre la vigila
+    zam_u = eu.zam_por_unidad(ahora)
+
+    def _cita_salida(f):
+        if not f["_viaje"] or pd.notna(pd.to_datetime(f.get("salida_carga"), errors="coerce")):
+            return None
+        c = pd.to_datetime(f.get("cita_salida"), errors="coerce")
+        if pd.isna(c):
+            zr = (zam_u.get(reglas._k(f["eco"])) or {}).get("reciente")
+            if zr and not zr["vacio"] and pd.notna(zr["cita"]) and pd.notna(zr["despacho"]) \
+                    and zr["cita"] - zr["despacho"] >= pd.Timedelta(hours=eu.HORAS_DOCUMENTA_ANTES):
+                c = zr["cita"]
+        return None if pd.isna(c) or c < ahora - pd.Timedelta(hours=12) else c
+    t["_cita_salida"] = t.apply(_cita_salida, axis=1)
+    espera = t["_cita_salida"].notna() & t["estatus_viaje"].isin(["PROGRAMADO", "CARGANDO"])
+    t.loc[espera & (t["situacion"] == "OPERANDO"), "estatus1"] = eu.ESPERA
+    t["sale"] = [eu.texto_salida(c, ahora) if e else "" for c, e in zip(t["_cita_salida"], espera)]
 
     def estatus2(f):
         if f["_sin_pos"]:
@@ -1609,6 +1724,14 @@ def _calcular_flota(dia):
     t["_por_confirmar"] = t["id"].map(lambda i: pd.notna(i) and int(i) in ids_pc)
     al = t.apply(lambda f: _alerta(f, ahora), axis=1)
     t["_prio"], t["alerta"] = [a[0] for a in al], [a[1] for a in al]
+    for i in t.index[t["sale"] != ""]:                    # espera salida: ¿ya debió salir?
+        txt, mov = t.at[i, "sale"], bool(t.at[i, "en_mov"]) if pd.notna(t.at[i, "en_mov"]) else False
+        if txt.startswith("🔴"):
+            t.at[i, "alerta"] = (f"🟢 Ya se mueve: captura su SALIDA ({txt[2:]})" if mov else
+                                 f"🔴 Cargada y no ha salido: {txt[2:]}")
+            t.at[i, "_prio"] = 1 if mov else 0
+        elif txt.startswith("⏰") and t.at[i, "_prio"] > 1:
+            t.at[i, "alerta"], t.at[i, "_prio"] = f"🟠 Cargada, {txt[2:]}", 1
     # --- doble check con ZAM
     for i in t.index[solo_zam & (t["situacion"] == "OPERANDO")]:
         t.at[i, "alerta"] = f"📋 Viaje ZAM {t.at[i, '_zam']['sid']} sin plan en el e-PC"
@@ -1870,11 +1993,14 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
             datos = tabla[tabla["estatus1"] == ESTATUS1["DISPONIBLE"]]
 
         orden = list(dict.fromkeys(["alerta"] + vm.columnas_de(hoja) + ["mapa"]))
+        if "sale" in datos.columns and (datos["sale"] != "").any() and "estatus1" in orden:   # Coppel: cuándo sale
+            orden.insert(orden.index("estatus1") + 1, "sale")
         editables = ["observaciones", "estatus1", "estatus2"] + [x for x in vm.EXTRAS if x in orden]
         st.caption(f"{len(datos)} unidades en esta vista. Ordenadas: primero las que necesitan atención. "
                    + ("Puedes cambiar las columnas con ✏️ y presionar Guardar."
                       if puede_editar else "Solo el perfil **TC** puede cambiar los estatus y las observaciones."))
         cc = {"alerta": st.column_config.TextColumn("ALERTA", width="medium"),
+              "sale": st.column_config.TextColumn("SALIDA", width="medium", help="Coppel y quien documenta antes: cuándo sale (cita de salida del plan o CITA CLIENTE de ZAM)"),
               "eco": st.column_config.TextColumn("ECO", width="small"),
               "estatus1": st.column_config.SelectboxColumn(
                   "ESTATUS 1" + (" ✏️" if puede_editar else ""), width="medium",
@@ -2803,96 +2929,117 @@ if "exp" in T and _abierta("exp"):
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                on_click=bd.bitacora, args=(USR, "DESCARGA_MONITOREO", nombre_x, ", ".join(sel_h)))
 
-# ================================================================== DISPONIBILIDAD (lo captura JEFE OPS)
+# ================================================================== DISPONIBILIDAD (Ops manda: OPS, JEFE OPS, MASTER)
 if "dispo" in T and _abierta("dispo"):
   with T["dispo"]:
     st.subheader("🟢 Control de disponibilidad de la flota")
     puede_dispo = es_master or perm["dispo_editar"]
-    st.caption("Reemplaza el Excel CONTROL DE DISPONIBILIDAD. **EN SERVICIO, PROGRAMADA y DISPONIBLE los calcula el e-PC** "
-               "con los viajes. El **JEFE OPS** captura lo que impide trabajar: el **ESTATUS DEL OPERADOR** (descanso, "
-               "vacaciones, incapacidad...) con su fecha de **REGRESA** y la **SITUACIÓN** de la unidad. Unidad que no esté "
-               "OPERANDO u operador que no esté ACTIVO **no se puede asignar** en el Plan.")
+    puede_circ = es_master or rol == "JEFE OPS"
+    st.caption("**Ops manda.** El **ESTATUS** que pone Ops (EN SERVICIO, PROGRAMADA, DISPONIBLE, TALLER...) es el que ve ATC. "
+               "El e-PC junta **plan + torre + ZAM** y si no cuadra con lo de Ops lo marca 🔴 **REVISAR** (no lo cambia). "
+               "Elige la **hoja** como en el Excel: se ven sus columnas.")
     try:
         datos_d = disponibilidad.tabla()
     except Exception as e:
         st.error(f"No se pudo armar la disponibilidad: {e}")
         datos_d = pd.DataFrame()
     if not datos_d.empty:
-        controladas = datos_d[datos_d["operacion"].fillna("").astype(str).str.strip() != ""]
-        base_m = controladas if len(controladas) else datos_d
-        cuenta_d = base_m["estatus"].value_counts()
-        tot_d = len(base_m)
-        md = st.columns(6)
-        md[0].metric("Unidades", tot_d)
-        for col, e_ in zip(md[1:], ["EN SERVICIO", "PROGRAMADA", "DISPONIBLE", "SIN OPERADOR"]):
-            n_ = int(cuenta_d.get(e_, 0))
-            col.metric(e_.capitalize(), n_, f"{n_ / tot_d:.0%}" if tot_d else None, delta_color="off")
-        n_no = tot_d - sum(int(cuenta_d.get(x, 0)) for x in ["EN SERVICIO", "PROGRAMADA", "DISPONIBLE", "SIN OPERADOR"])
-        md[5].metric("No disponibles", n_no, f"{n_no / tot_d:.0%}" if tot_d else None, delta_color="off",
-                     help="Taller, inactiva, siniestro, seguridad, corralón, devolución DYR...")
-        with st.expander("📊 Resumen por operación (como RESUMEN GRAL)", expanded=False):
-            st.dataframe(disponibilidad.resumen(base_m), use_container_width=True)
-        d1, d2, d3, d4 = st.columns([1.3, 2, 1.6, 2])
-        ops_d = ["(Todas)"] + sorted({str(x) for x in datos_d["operacion"].dropna() if str(x).strip()}) + ["(sin operación)"]
-        f_op = d1.selectbox("Operación", ops_d, key="dispo_op")
-        circs = ["(Todos)"] + sorted({str(x) for x in datos_d["circuito"].dropna() if str(x).strip()})
-        f_ci = d2.selectbox("Circuito", circs, key="dispo_circ")
-        f_es = d3.selectbox("Estatus", ["(Todos)"] + sorted(datos_d["estatus"].unique().tolist()), key="dispo_est")
+        panel_venta(datos_d)
+        hojas_d = list(disponibilidad.HOJAS) + ["(fuera del Control)"]
+        hoja_sel = st.pills("Hoja", hojas_d, default="GRAL ER", key="dispo_hoja") or "GRAL ER"
+        if hoja_sel == "GRAL ER":
+            vista_d = datos_d[datos_d["hoja"].notna()]
+        elif hoja_sel == "(fuera del Control)":
+            vista_d = datos_d[datos_d["hoja"].isna()]
+        else:
+            vista_d = datos_d[datos_d["hoja"] == hoja_sel]
+        d2, d3, d4 = st.columns([2.2, 1.8, 2])
+        circs = ["(Todos)"] + sorted({str(x) for x in vista_d["circuito"].dropna() if str(x).strip()})
+        f_ci = d2.selectbox("Circuito", circs, key=f"dispo_circ_{hoja_sel}")
+        f_ve = d3.selectbox("Venta / alerta", ["(Todas)"] + [v for v in eu.ORDEN_VENTA if v in set(vista_d["venta"])],
+                            key="dispo_venta")
         f_bu = d4.text_input("Buscar (ECO, operador, caja...)", key="dispo_buscar")
-        vista_d = datos_d
-        if f_op == "(sin operación)":
-            vista_d = vista_d[vista_d["operacion"].fillna("").astype(str).str.strip() == ""]
-        elif f_op != "(Todas)":
-            vista_d = vista_d[vista_d["operacion"] == f_op]
         if f_ci != "(Todos)":
             vista_d = vista_d[vista_d["circuito"] == f_ci]
-        if f_es != "(Todos)":
-            vista_d = vista_d[vista_d["estatus"] == f_es]
+        if f_ve != "(Todas)":
+            vista_d = vista_d[vista_d["venta"] == f_ve]
         if f_bu.strip():
             q_ = f_bu.strip().upper()
             vista_d = vista_d[vista_d.astype(str).apply(lambda r: q_ in " ".join(r).upper(), axis=1)]
-        ed_lock = not puede_dispo
-        cfg_d = {
-            "operacion": st.column_config.SelectboxColumn("OPERACIÓN", options=disponibilidad.OPERACIONES, disabled=ed_lock),
-            "gerencia": st.column_config.TextColumn("GERENCIA", disabled=ed_lock),
-            "circuito": st.column_config.TextColumn("CIRCUITO", disabled=ed_lock),
-            "eco": st.column_config.TextColumn("ECO", disabled=True),
-            "modalidad": st.column_config.SelectboxColumn("MODALIDAD", options=disponibilidad.MODALIDADES, disabled=ed_lock),
-            "segmento": st.column_config.SelectboxColumn("SEGMENTO", options=disponibilidad.SEGMENTOS, disabled=ed_lock),
-            "operador": st.column_config.SelectboxColumn("OPERADOR TITULAR", options=bd.opciones_catalogo("operadores", "nombre"),
-                                                         disabled=ed_lock, width="medium"),
-            "estatus_operador": st.column_config.SelectboxColumn("ESTATUS OPERADOR ✏️" if puede_dispo else "ESTATUS OPERADOR",
-                                                                 options=ESTATUS_OPERADOR, disabled=ed_lock),
-            "regresa": st.column_config.DateColumn("REGRESA", format="DD/MM/YYYY", disabled=ed_lock,
-                                                   help="Ese día el operador vuelve solo a ACTIVO"),
-            "situacion": st.column_config.SelectboxColumn("SITUACIÓN UNIDAD ✏️" if puede_dispo else "SITUACIÓN UNIDAD",
-                                                          options=SITUACIONES, disabled=ed_lock,
-                                                          help="De TALLER solo la saca Mantenimiento"),
-            "estatus": st.column_config.TextColumn("ESTATUS 🔒", disabled=True, help="Lo calcula el e-PC"),
-            "motivo": st.column_config.TextColumn("MOTIVO 🔒", disabled=True, width="medium"),
-            "r1": st.column_config.TextColumn("R1", disabled=ed_lock),
-            "dolly": st.column_config.TextColumn("DOLLY", disabled=ed_lock),
-            "r2": st.column_config.TextColumn("R2", disabled=ed_lock),
-            "comentarios": st.column_config.TextColumn("COMENTARIOS", disabled=ed_lock, width="large"),
-            "jefe": st.column_config.TextColumn("JEFE / COOR", disabled=ed_lock),
-        }
-        st.caption(f"{len(vista_d)} unidades" + (" · ✏️ = lo capturas tú · 🔒 = lo calcula el e-PC" if puede_dispo else
-                                                " · 🔒 solo consulta (lo captura el Jefe Ops)"))
-        ed_d = st.data_editor(vista_d, column_config=cfg_d, hide_index=True, num_rows="fixed", height=520,
-                              key=f"dispo_ed_{st.session_state.get('dispo_ver', 0)}_{f_op}_{f_ci}_{f_es}_{f_bu}",
-                              disabled=ed_lock)
-        g1, g2, _ = st.columns([1.4, 1.6, 4])
+        cols_d = (["venta", "alerta"] + disponibilidad.columnas_de_hoja(hoja_sel if hoja_sel in disponibilidad.HOJAS else "GRAL ER")
+                  + ["estatus", "etapa", "sale", "ve_epc", "zam_ultimo", "modificado_por"])
+        if not (vista_d["alerta"] != "").any():
+            cols_d.remove("alerta")
+        if not (vista_d["sale"] != "").any():
+            cols_d.remove("sale")
+        vista_d = vista_d.reset_index(drop=True)
+        st.caption(f"{len(vista_d)} unidades · hoja **{hoja_sel}**" +
+                   (" · ✏️ = lo capturas tú · 🔒 = lo calcula el e-PC" if puede_dispo else " · 🔒 solo consulta (lo captura Ops)"))
+        ver_d = st.session_state.get("dispo_ver", 0)
+        ed_d = st.data_editor(vista_d[cols_d], column_config=_cfg_dispo(puede_dispo, hoja_sel), hide_index=True,
+                              num_rows="fixed", height=520, disabled=not puede_dispo,
+                              key=f"dispo_ed_{ver_d}_{hoja_sel}_{f_ci}_{f_ve}_{f_bu}")
+        g1, g2, g3, _ = st.columns([1.4, 1.5, 1.6, 2.5])
         if puede_dispo and g1.button("💾 Guardar disponibilidad", type="primary", key="dispo_guardar"):
             camb_d, err_d = disponibilidad.guardar(vista_d, ed_d, USR, "MASTER" if es_master else rol)
             for e_ in err_d:
                 st.error(e_)
             if camb_d:
-                st.session_state.dispo_ver = st.session_state.get("dispo_ver", 0) + 1
+                st.session_state.dispo_ver = ver_d + 1
                 st.toast(f"Disponibilidad guardada: {len(camb_d)} cambios", icon="🟢")
             if not err_d:
                 st.rerun()
-        g2.download_button("⬇️ Descargar en Excel", tabla_a_excel(vista_d), file_name=f"disponibilidad_{date.today()}.xlsx",
-                           mime=XLSX, key="dispo_xlsx")
+        if g2.button("🔄 Ver lo último", key="dispo_refrescar", help="Trae lo que otros guardaron mientras tanto"):
+            st.session_state.dispo_ver = ver_d + 1
+            st.rerun()
+        g3.download_button("⬇️ Descargar en Excel", tabla_a_excel(vista_d[cols_d].rename(columns=TIT_VENTA)),
+                           file_name=f"disponibilidad_{hoja_sel}_{date.today()}.xlsx", mime=XLSX, key="dispo_xlsx")
+
+        alertas_d = datos_d[(datos_d["alerta"] != "") & datos_d["hoja"].notna()]
+        with st.expander(f"🔴 Para revisar: Ops vs plan / torre / ZAM ({len(alertas_d)})", expanded=False):
+            st.caption("No cuadra lo que dice Ops con lo que ve el e-PC. Corrige el ESTATUS (si Ops está mal) o cierra el viaje "
+                       "en el plan / ZAM (si el viaje ya terminó).")
+            st.dataframe(alertas_d[["eco", "circuito", "estatus", "alerta", "zam_ultimo", "jefe"]].rename(
+                columns={"eco": "ECO", "circuito": "CIRCUITO", "estatus": "ESTATUS OPS", "alerta": "QUÉ NO CUADRA",
+                         "zam_ultimo": "ÚLTIMO VIAJE ZAM", "jefe": "JEFE"}), hide_index=True, use_container_width=True)
+        with st.expander("🧹 Viajes viejos sin cerrar (plan y ZAM)", expanded=False):
+            try:
+                ctx_v = reglas.Contexto()
+                vp = eu.viejos_del_plan(ctx_v.abiertos)
+                st.caption(f"**Plan:** {len(vp)} viajes abiertos sin ninguna hora nueva en {eu.DIAS_PLAN_VIEJO} días "
+                           "(no ocupan la unidad; márcalos ✅ o ❌ en el Plan).")
+                if len(vp):
+                    st.dataframe(vp[["id", "fecha_plan", "eco", "cliente", "origen", "destino", "ultimo_movimiento"]].rename(
+                        columns={"id": "VIAJE #", "fecha_plan": "DÍA", "eco": "ECO", "cliente": "CLIENTE", "origen": "ORIGEN",
+                                 "destino": "DESTINO", "ultimo_movimiento": "ÚLTIMO MOVIMIENTO"}),
+                        hide_index=True, use_container_width=True)
+                pz = eu.por_cerrar_en_zam()
+                st.caption(f"**ZAM:** {len(pz)} viajes abiertos hace más de {eu.DIAS_ZAM_POR_CERRAR} días (casi seguro ya "
+                           "terminaron): ciérralos en ZAM. El e-PC solo toma el viaje más reciente de cada unidad.")
+                if len(pz):
+                    st.dataframe(pz, hide_index=True, use_container_width=True)
+            except Exception as e:
+                st.warning(f"No se pudo armar la lista: {e}")
+
+    if puede_circ:
+        with st.expander("➕ Nuevo circuito (solo JEFE OPS)"):
+            st.caption("Antes de dar de alta, busca en la lista de CIRCUITO: **solo si no existe**.")
+            n1, n2, n3 = st.columns([2.4, 1.4, 1.4])
+            nom_c = n1.text_input("Nombre del circuito", placeholder="ej. COPPEL SEC SEN DEDICADO", key="circ_nombre")
+            hoja_c = n2.selectbox("Hoja del Excel", list(disponibilidad.HOJAS)[1:], key="circ_hoja",
+                                  index=list(disponibilidad.HOJAS)[1:].index(disponibilidad.hoja_de_circuito(nom_c))
+                                  if nom_c else 0)
+            jefes = list(dict.fromkeys(getattr(cfg, "JEFES_OPS", []) + ([USR.get("nombre", "").upper()] if rol == "JEFE OPS" else [])))
+            jefe_c = n3.selectbox("Jefe de Ops", [j for j in jefes if j], key="circ_jefe")
+            if st.button("➕ Dar de alta", key="circ_alta"):
+                ok_c, msg_c = disponibilidad.alta_circuito(nom_c, hoja_c, jefe_c, USR)
+                (st.success if ok_c else st.error)(msg_c)
+                if ok_c:
+                    st.session_state.dispo_ver = st.session_state.get("dispo_ver", 0) + 1
+            st.dataframe(disponibilidad.circuitos().rename(columns={"nombre": "CIRCUITO", "hoja": "HOJA", "jefe": "JEFE",
+                                                                   "activo": "ACTIVO"}),
+                         hide_index=True, use_container_width=True, height=240)
+
     if puede_dispo:
         with st.expander("📥 Cargar el Excel CONTROL DE DISPONIBILIDAD (hoja GRAL ER)"):
             st.caption("Carga operación, circuito, operador titular, remolques y comentarios de cada ECO, el estatus del operador "

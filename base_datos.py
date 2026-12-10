@@ -143,6 +143,8 @@ def _crear_tablas():
             "CREATE TABLE IF NOT EXISTS zam_reporte (viaje TEXT PRIMARY KEY, guia TEXT, unidad TEXT, "
             "tipo_operacion TEXT, estatus TEXT, despacho TEXT, actualizado TEXT)"
         )
+        if "cita" not in {f[1] for f in con.execute("PRAGMA table_info(zam_reporte)")}:
+            con.execute("ALTER TABLE zam_reporte ADD COLUMN cita TEXT")           # CITA CLIENTE (Coppel: hora de salida)
         # observaciones del monitoreo (una por unidad, como la columna OBSERVACIONES del Excel)
         con.execute("CREATE TABLE IF NOT EXISTS monitoreo_obs (eco TEXT PRIMARY KEY, texto TEXT, actualizado TEXT)")
         for col in ("estatus1", "estatus2", "estatus_actualizado",          # ESTATUS 1 y 2 manuales (como en el Excel)
@@ -659,11 +661,19 @@ def guardar_zam_reporte(filas):
     with conexion() as con:
         for d in filas:
             desp = d.get("_despacho")
+            cita = d.get("_cita")
             con.execute("INSERT OR REPLACE INTO zam_reporte (viaje, guia, unidad, tipo_operacion, estatus, despacho, "
-                        "actualizado) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        "cita, actualizado) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         [d.get("num_viaje"), d.get("cp_cargado"), d.get("eco"), d.get("tipo_operacion"),
-                         d.get("_estatus"), str(desp)[:19] if desp else None, ahora])
+                         d.get("_estatus"), str(desp)[:19] if desp else None, str(cita)[:19] if cita else None, ahora])
     guardar_meta("zam_reporte_ultimo", ahora)
+
+
+def leer_zam_abiertos():
+    """Viajes del reporte de ZAM que siguen PENDIENTES o en TRANSITO (sin cerrar en ZAM)."""
+    with conexion() as con:
+        return pd.read_sql_query("SELECT * FROM zam_reporte WHERE UPPER(COALESCE(estatus, '')) IN "
+                                 "('PENDIENTE', 'TRANSITO', 'TRÁNSITO')", con)
 
 
 def leer_zam_reporte(desde, hasta):
@@ -745,7 +755,11 @@ def guardar_monitoreo(cambios):
                             [texto, e1, e2, ex["t_ok"], ex["asignacion"], ex["camara"], ahora, cuando, str(eco)])
             else:
                 con.execute("INSERT INTO monitoreo_obs (eco, texto, estatus1, estatus2, t_ok, asignacion, camara, actualizado, "
-                            "estatus_actualizado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            "estatus_actualizado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                            "ON CONFLICT(eco) DO UPDATE SET texto=excluded.texto, estatus1=excluded.estatus1, "   # dos personas
+                            "estatus2=excluded.estatus2, t_ok=excluded.t_ok, asignacion=excluded.asignacion, "   # guardan la
+                            "camara=excluded.camara, actualizado=excluded.actualizado, "                         # misma unidad
+                            "estatus_actualizado=COALESCE(excluded.estatus_actualizado, estatus_actualizado)",
                             [str(eco), texto, e1, e2, ex["t_ok"], ex["asignacion"], ex["camara"], ahora, cuando])
 
 

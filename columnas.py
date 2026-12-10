@@ -37,6 +37,7 @@ COLUMNAS = [
     Columna("devolucion", "DEVOLUCIÓN", "ATC", "lista"),
     Columna("estatus", "ESTATUS", "TODOS", "lista"),
     Columna("cita_carga", "CITA DE CARGA", "ATC", "fecha"),
+    Columna("cita_salida", "CITA DE SALIDA", "ATC", "fecha"),   # Coppel: carga hoy y sale hasta la noche / mañana
     Columna("llegada_carga", "LLEGADA CARGA", "TC", "fecha"),
     Columna("salida_carga", "SALIDA CARGA", "TC", "fecha"),
     Columna("tiempo_carga", "TIEMPO CARGA", "AUTO", "calculado"),
@@ -92,7 +93,7 @@ LISTAS = {
 
 # Situacion de cada vehiculo en el catalogo (vacio = OPERANDO)
 SITUACIONES = ["OPERANDO", "CORRALON", "SINIESTRO", "TALLER", "NO DISPONIBLE", "INACTIVA",
-               "SEGURIDAD", "AGENCIA", "DESHABILITACION", "HABILITACION"]   # las 4 ultimas: Control de Disponibilidad
+               "SEGURIDAD", "AGENCIA", "DESHABILITACION", "HABILITACION", "RESCATE"]   # las ultimas: Control de Disponibilidad
 
 # Estatus del OPERADOR (Control de Disponibilidad). Vacio o ACTIVO = puede trabajar; los demas lo bloquean
 # hasta su fecha de REGRESO (ese dia vuelve solo a ACTIVO).
@@ -143,7 +144,7 @@ PESTANAS = {
     "dyr": "↩️ DYR",                       # devoluciones y rechazos (OPS y MASTER)
     "flota": "🚛 Flota",                   # Admin de Flota
     "mtto": "🔧 Mantenimiento",
-    "dispo": "🟢 Disponibilidad",          # Control de disponibilidad de la flota (lo llena JEFE OPS)
+    "dispo": "🟢 Disponibilidad",          # Control de disponibilidad de la flota (lo llenan OPS y JEFE OPS)
     "usr": "👥 Crear usuarios",            # JEFE OPS, SUPER TC, MTTO y ADF dan de alta los de su area
     "cat": "📚 Catálogos",
     "exp": "📤 Exportar / Descargar",
@@ -175,7 +176,9 @@ for _p in PERMISOS.values():
     _p.setdefault("catalogos", None)
     _p.setdefault("dispo_editar", False)
     _p.setdefault("dyr_editar", True)
-PERMISOS["OPS"]["pestanas"].insert(PERMISOS["OPS"]["pestanas"].index("cat"), "dispo")   # OPS la consulta
+PERMISOS["OPS"]["pestanas"].insert(PERMISOS["OPS"]["pestanas"].index("plan"), "dispo")  # OPS la captura (Ops manda)
+PERMISOS["OPS"]["dispo_editar"] = True        # OPS y JEFE OPS editan; solo JEFE OPS / MASTER dan de alta circuitos
+PERMISOS["ATC"]["pestanas"].insert(PERMISOS["ATC"]["pestanas"].index("cat"), "dispo")   # ATC la consulta para vender
 
 # Que significa "pendiente" para cada perfil (filtro rapido del Plan del dia)
 PENDIENTES = {

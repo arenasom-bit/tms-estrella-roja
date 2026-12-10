@@ -122,15 +122,11 @@ def agregar_calculados(df, ahora=None):
 
 
 # ---------------------------------------------------------- TODOS los viajes ya calculados (memoria compartida)
-_MEMORIA = {"llave": None, "df": None}
-
-
 def todos_calculados():
     """= agregar_calculados(bd.leer_viajes(todo)), pero se calcula una vez por minuto y solo si algo cambio.
-    Lo comparten todas las pantallas y todos los usuarios (antes se recalculaba muchas veces por clic)."""
+    Lo comparten todas las pantallas y todos los usuarios: si 30 personas lo piden a la vez, se calcula UNA vez."""
+    import memoria
     ahora = pd.Timestamp.now().floor("min")
     llave = (bd.huella_viajes(), ahora)
-    if _MEMORIA["llave"] != llave:
-        _MEMORIA["df"] = agregar_calculados(bd.leer_viajes("0000-01-01", "9999-12-31"), ahora)
-        _MEMORIA["llave"] = llave
-    return _MEMORIA["df"].copy()
+    return memoria.compartida("viajes_calculados", llave,
+                              lambda: agregar_calculados(bd.leer_viajes("0000-01-01", "9999-12-31"), ahora))

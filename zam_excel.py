@@ -47,8 +47,13 @@ def _vacio(v):
     return _k(v) in ("", "NONE", "NAN", "NAT")
 
 
-def leer(archivo):
-    z = pd.read_excel(archivo)
+def leer(archivo, hoja=0):
+    """Reporte de viajes de ZAM (tambien sirve la hoja 'ZAM VER' de los Excel de monitoreo: encabezados en mayusculas)."""
+    z = archivo if isinstance(archivo, pd.DataFrame) else pd.read_excel(archivo, sheet_name=hoja)
+    esperadas = list(COLUMNAS) + ["Fecha Despacho", "Cita Cliente", "Estatus Viaje"]
+    por_mayus = {" ".join(str(c).split()).upper(): c for c in esperadas}
+    z = z.rename(columns={c: por_mayus[" ".join(str(c).split()).upper()] for c in z.columns
+                          if " ".join(str(c).split()).upper() in por_mayus and c not in esperadas})
     falta = [c for c in ("Viaje", "Unidad", "Fecha Despacho") if c not in z.columns]
     if falta:
         raise ValueError(f"No parece el reporte de viajes de ZAM: faltan las columnas {', '.join(falta)}")

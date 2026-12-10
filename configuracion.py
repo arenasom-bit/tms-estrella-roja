@@ -118,3 +118,11 @@ MON_ESTATUS_MANUAL_HORAS = 12      # cuanto dura un ESTATUS 1/2 puesto a mano po
 # ---- Estatus para clientes (pestaña de TC) ----
 UBICACION_EN_TEXTO = True          # pone nombre (colonia, municipio, estado) a la ubicacion del command (usa OpenStreetMap)
 ESTATUS_PEPSICO_HORAS_EXTRA = 2     # PEPSICO DEDICADO: horas que se le suman a la cita de carga y de descarga del plan
+
+# ---- Disponibilidad (Ops manda) y estatus unico de cada unidad (estatus_unidad.py) ----
+JEFES_OPS = ["ALVARO GIL", "LUIS ORTIZ", "ALAN JOAO", "DANIEL BOCANEGRA"]   # pueden dar de alta circuitos nuevos
+DIAS_ZAM_RECIENTE = 3       # de cada unidad solo cuenta su viaje ZAM de los ultimos 3 dias
+DIAS_ZAM_POR_CERRAR = 7     # abierto en ZAM hace mas de 7 dias: va a la lista "Por cerrar en ZAM"
+DIAS_PLAN_VIEJO = 3         # viaje del plan sin ninguna hora nueva en 3 dias: no ocupa la unidad, va a "Por cerrar"
+HORAS_DOCUMENTA_ANTES = 3   # ZAM: cita 3 h o mas despues de documentar = carga hoy y SALE despues (Coppel)
+HORAS_ALERTA_SALIDA = 2     # ⏰ faltan menos de 2 h para que salga

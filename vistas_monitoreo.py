@@ -183,7 +183,7 @@ TITULOS = {"alerta": "ALERTA", "eco": "ECO", "vista": "HOJA", "viaje": "VIAJE", 
            "observaciones": "OBSERVACIONES", "asignacion": "ASIGNACIÓN", "camara": "CÁMARA", "paradas": "PARADAS",
            "remolque_ubic": "UBICACIÓN REMOLQUE", "remolque_hora": "HORA REMOLQUE", "cita_carga": "CITA CARGA",
            "para_carga": "PARA CARGA", "salida_ruta": "SALIDA A RUTA", "cita_descarga": "CITA DESCARGA",
-           "para_descarga": "PARA DESCARGA", "estadia": "ESTADÍA", "mapa": "MAPA"}
+           "para_descarga": "PARA DESCARGA", "estadia": "ESTADÍA", "mapa": "MAPA", "sale": "SALIDA"}
 
 
 def para_excel(tabla, hoja):
