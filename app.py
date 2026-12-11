@@ -1676,7 +1676,7 @@ def _calcular_flota(dia):
         c = pd.to_datetime(f.get("cita_salida"), errors="coerce")
         if pd.isna(c):
             zr = (zam_u.get(reglas._k(f["eco"])) or {}).get("reciente")
-            if zr and not zr["vacio"] and pd.notna(zr["cita"]) and pd.notna(zr["despacho"]) \
+            if zr and not zr["vacio"] and eu._con_hora(zr["cita"]) and pd.notna(zr["despacho"]) \
                     and zr["cita"] - zr["despacho"] >= pd.Timedelta(hours=eu.HORAS_DOCUMENTA_ANTES):
                 c = zr["cita"]
         return None if pd.isna(c) or c < ahora - pd.Timedelta(hours=12) else c

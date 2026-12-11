@@ -50,6 +50,11 @@ _DE_TORRE = [("ESPERA", ESPERA), ("EN CARGA", EN_CARGA), ("CARGADO", CARGADO), (
              ("VACIO", VACIO), ("ASIGNADO", ASIGNADO)]
 
 
+def _con_hora(t):
+    """La cita de ZAM sirve como hora de salida solo si trae hora: 00:00 en punto es una cita capturada sin hora."""
+    return pd.notna(t) and (pd.Timestamp(t).hour, pd.Timestamp(t).minute, pd.Timestamp(t).second) != (0, 0, 0)
+
+
 def _k(v):
     if v is None:
         return ""
@@ -159,7 +164,7 @@ def etapas(abiertos, ahora=None, zam=None, torre=None):
         etapa = _DE_VIAJE.get(_k(v.get("estatus")), ASIGNADO)
         cita_sal = _ts(v.get("cita_salida"))
         zr = (zam.get(e) or {}).get("reciente")
-        if cita_sal is None and zr and not zr["vacio"] and pd.notna(zr["cita"]) and pd.notna(zr["despacho"]) \
+        if cita_sal is None and zr and not zr["vacio"] and _con_hora(zr["cita"]) and pd.notna(zr["despacho"]) \
                 and zr["cita"] - zr["despacho"] >= pd.Timedelta(hours=HORAS_DOCUMENTA_ANTES):
             cita_sal = zr["cita"]
         if etapa in (ASIGNADO, EN_CARGA) and cita_sal is not None and _ts(v.get("salida_carga")) is None \
@@ -184,7 +189,7 @@ def etapas(abiertos, ahora=None, zam=None, torre=None):
             etapa = VACIO
         elif "TRANSITO" in z["estatus"]:
             etapa = CARGADO
-        elif pd.notna(z["cita"]) and pd.notna(z["despacho"]) and \
+        elif _con_hora(z["cita"]) and pd.notna(z["despacho"]) and \
                 z["cita"] - z["despacho"] >= pd.Timedelta(hours=HORAS_DOCUMENTA_ANTES) and z["cita"] > ahora - pd.Timedelta(hours=12):
             etapa = ESPERA
         else:
