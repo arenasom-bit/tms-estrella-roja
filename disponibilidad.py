@@ -449,10 +449,40 @@ def fecha_regreso(texto, hoy=None):
         return None
 
 
+# GRAL ER es una formula (VSTACK) que junta las columnas A:T de estas hojas: (hoja, renglon donde empiezan, columna llave)
+_GRAL_ER_DE = [("DEDICADO", 3, 1), ("PEPSICO DEDICADO", 3, 0), ("DDS", 3, 0), ("SPOT", 4, 0), ("COPPEL PUEBLA", 3, 1),
+               ("PEPSICO CELAYA", 3, 1), ("COPPEL TEXCOCO", 3, 1)]
+
+
+def _gral_er_armada(archivo, encabezados):
+    """Si la formula de GRAL ER se guardo con error (#¡VALOR!) la hoja llega vacia: se arma igual que la formula."""
+    partes = []
+    for hoja, desde, llave in _GRAL_ER_DE:
+        try:
+            if hasattr(archivo, "seek"):
+                archivo.seek(0)
+            h = pd.read_excel(archivo, sheet_name=hoja, header=None, dtype=object, skiprows=desde - 1)
+        except Exception:
+            continue
+        h = h.iloc[:, :len(encabezados)]
+        h = h[h.iloc[:, llave].map(_k).astype(bool)]
+        h = h[~h.iloc[:, llave].astype(str).str.startswith("#")]
+        h.columns = encabezados[:h.shape[1]]
+        partes.append(h)
+    return pd.concat(partes, ignore_index=True) if partes else pd.DataFrame(columns=encabezados)
+
+
 def leer_excel(archivo):
-    """Lee la hoja GRAL ER (encabezados en el renglon 2). Devuelve DataFrame con columnas normalizadas."""
+    """Lee la hoja GRAL ER (encabezados en el renglon 2). Devuelve DataFrame con columnas normalizadas.
+    Si GRAL ER viene vacia o con error, la arma con las hojas de cada circuito (lo mismo que hace su formula)."""
     g = pd.read_excel(archivo, sheet_name="GRAL ER", header=1, dtype=object)
     g.columns = [_k(c) for c in g.columns]
+    eco_col = "ECO" if "ECO" in g.columns else None
+    if eco_col and (g[eco_col].map(_k).astype(bool) & ~g[eco_col].astype(str).str.startswith("#")).sum() < 20:
+        armada = _gral_er_armada(archivo, list(g.columns[:20]))
+        if len(armada) > (g[eco_col].map(_k).astype(bool)).sum():
+            g = armada
+            g.attrs["armada"] = True
     # dos columnas ESTATUS: la 1a es del operador, la 2a (pandas la llama ESTATUS.1) de la unidad
     g = g.rename(columns={"ESTATUS": "est_op", "ESTATUS.1": "est_uni", "OPERACION": "operacion", "GERENCIA": "gerencia", "OPERADOR": "operador",
                           "SEGMENTO": "segmento", "CIRCUITO": "circuito", "ECO": "eco", "MODALIDAD": "modalidad",
