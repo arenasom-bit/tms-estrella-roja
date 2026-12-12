@@ -1781,6 +1781,31 @@ def _calcular_flota(dia):
     return t.sort_values(["_prio", "eco"]).reset_index(drop=True)
 
 
+ORDEN_MON = ["⚠️ Primero las alertas", "🗂️ Como la torre (ESTATUS 1 → ESTATUS 2 → ubicación)"]
+# Orden de los Excel de seguimiento (macros ACOMODA...: ESTATUS 1, luego ESTATUS 2, luego ubicación)
+_ORDEN_E1 = ["DISPONIBLE", "ASIGNADO", "EN CARGA", "ESPERA SALIDA", "CARGADO", "EN DESCARGA", "VACÍO", "DEVOLUCIÓN",
+             "PRÉSTAMO", "SIN OPERADOR"]
+_ORDEN_E2 = ["EN TRÁNSITO", "DETENIDA", "RESGUARDO"]
+
+
+def _pos_en(lista, texto):
+    t = _txt(texto).upper()
+    return next((i for i, x in enumerate(lista) if x in t), len(lista))
+
+
+def orden_torre(t):
+    """Ordena la tabla del Monitoreo como la macro ACOMODA del Excel de la torre (sin perder el índice: sirve al guardar)."""
+    if t.empty:
+        return t
+    llave = pd.DataFrame({
+        "e1": t["estatus1"].map(lambda v: _pos_en(_ORDEN_E1, v)) if "estatus1" in t else 0,
+        "e2": t["estatus2"].map(lambda v: _pos_en(_ORDEN_E2, v)) if "estatus2" in t else 0,
+        "ub": t["ubicacion"].map(lambda v: _txt(v).upper() or "~") if "ubicacion" in t else "",
+        "eco": t["eco"].map(lambda e: (len(_txt(e)), _txt(e))),
+    }, index=t.index)
+    return t.loc[llave.sort_values(["e1", "e2", "ub", "eco"], kind="stable").index]
+
+
 def _txt(v):
     return "" if v is None or (isinstance(v, float) and pd.isna(v)) else str(v).strip()
 
@@ -2017,11 +2042,21 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
         elif filtro.startswith("⚪"):
             datos = tabla[tabla["estatus1"] == ESTATUS1["DISPONIBLE"]]
 
+        como = st.radio("Ordenar", ORDEN_MON, horizontal=True, key="mon_orden",
+                        help="⚠️ Alertas: primero lo que necesita atención (citas vencidas, cargadas sin salir...).  \n"
+                             "🗂️ Como la torre: igual que el botón ACOMODA del Excel de seguimiento — por ESTATUS 1 "
+                             "(disponible, asignado, en carga, cargado, descarga, vacío), luego ESTATUS 2 "
+                             "(tránsito, detenida, resguardo) y luego la ubicación.")
+        if como == ORDEN_MON[1]:
+            datos = orden_torre(datos)
+        clave_ed = f"{clave_ed}_{filtro}_{como}"
         orden = list(dict.fromkeys(["alerta"] + vm.columnas_de(hoja) + ["mapa"]))
         if "sale" in datos.columns and (datos["sale"] != "").any() and "estatus1" in orden:   # Coppel: cuándo sale
             orden.insert(orden.index("estatus1") + 1, "sale")
         editables = ["observaciones", "estatus1", "estatus2"] + [x for x in vm.EXTRAS if x in orden]
-        st.caption(f"{len(datos)} unidades en esta vista. Ordenadas: primero las que necesitan atención. "
+        st.caption(f"{len(datos)} unidades en esta vista. Ordenadas: "
+                   + ("como la torre (ESTATUS 1 → ESTATUS 2 → ubicación). " if como == ORDEN_MON[1]
+                      else "primero las que necesitan atención. ")
                    + ("Puedes cambiar las columnas con ✏️ y presionar Guardar."
                       if puede_editar else "Solo el perfil **TC** puede cambiar los estatus y las observaciones."))
         cc = {"alerta": st.column_config.TextColumn("ALERTA", width="medium"),
