@@ -985,6 +985,29 @@ def panel_viajes_por_dia(dia, tipo_sel, flota_sel):
         st.dataframe(tabla, height=36 * (len(tabla) + 1) + 4)
 
 
+def aviso_tabla_vacia(dia, tipo_sel, df_total, df_filtrado, abiertos, rol):
+    """La tabla del plan quedó sin renglones: decir por qué y qué cambiar (si no, parece que no deja capturar)."""
+    del_dia = df_total[df_total["fecha_plan"] == str(dia)] if len(df_total) else df_total
+    pasos = []
+    if del_dia.empty:
+        pasos.append(f"No hay viajes con DÍA PLAN **{dia:%d/%m/%Y}**. Elige otro **Día del plan** en la barra izquierda"
+                     + ("" if abiertos else " o enciende **Sumar viajes sin terminar de días anteriores**") + ".")
+    else:
+        if tipo_sel != "(Todos)" and (del_dia["tipo_operacion"] != tipo_sel).all():
+            pasos.append(f"Ese día hay **{len(del_dia)} viajes**, pero ninguno de **{tipo_sel}**: "
+                         "pon **Tipo de operación = (Todos)** en la barra izquierda.")
+        pasos.append("Revisa los botones de arriba de la tabla: pon **Flota = Todas** (los viajes de proveedor "
+                     "externo TT van aparte), **Estado del viaje = Todos** y **Mostrar = Todos los viajes**.")
+    if not PERMISOS[rol]["agregar_borrar"]:
+        pasos.append("Tu perfil no crea viajes: si el viaje no existe, pídele a **ATC** que lo dé de alta "
+                     "(➕ Nuevo pedido) y luego aquí le asignas lo tuyo.")
+    st.warning("📭 **La tabla está vacía: con el día y los filtros que elegiste no hay viajes que mostrar**, por eso "
+               "no hay celdas para capturar (el ✏️ del encabezado solo indica qué columnas son tuyas).\n\n"
+               + "\n".join(f"- {p}" for p in pasos))
+    if len(df_total) and len(df_filtrado) == 0:
+        st.toast("📭 Sin viajes con estos filtros: revisa Tipo de operación y Flota.", icon="🔎")
+
+
 def filtrar_estado(df, key):
     """Botones Todos / Pendientes / Finalizados / Cerrados con su conteo; devuelve solo los del botón elegido."""
     est = estado_viaje(df)
@@ -1180,6 +1203,8 @@ if "plan" in T and _abierta("plan") and periodo == PERIODOS[0]:
             df_tab = df[pendiente(df, rol)]
             st.caption(f"{len(df_tab)} de {len(df)} viajes tienen pendiente algo de tu perfil.")
     df_tab = agregar_ficha(df_tab.reset_index(drop=True))
+    if df_tab.empty:
+        aviso_tabla_vacia(dia, tipo_sel, df_total, df, abiertos, rol)
 
     # ------------------------------ ficha del pedido: se abre ENCIMA del plan (sin abrir otra pestaña)
     listas_ficha = df_tab[df_tab["ficha"].notna()]
