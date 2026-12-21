@@ -191,9 +191,12 @@ def leer_libro(archivo, hojas=None):
             continue
         conf = HOJAS[nombre]
         filas = ws.iter_rows(values_only=True)
-        next(filas, None)                              # fila 1: quien llena (OPS/ATC/TC)
-        enc = next(filas, None) or ()
+        r1 = next(filas, None) or ()                   # fila 1: quien llena (OPS/ATC/TC) y fila 2: encabezados...
+        r2 = next(filas, None) or ()
         mapa = {**COMUNES, **{_enc(k): v for k, v in conf.get("extra", {}).items()}}
+        # ...aunque a veces vienen al revés: el renglón de encabezados es el que tiene más nombres de columna conocidos
+        conocidos = lambda r: sum(1 for h in r if h is not None and _enc(h) in mapa)
+        enc = r1 if conocidos(r1) > conocidos(r2) else r2
         pos = {}
         for i, h in enumerate(enc):
             if h is None:
