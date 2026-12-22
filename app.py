@@ -1806,6 +1806,18 @@ def orden_torre(t):
     return t.loc[llave.sort_values(["e1", "e2", "ub", "eco"], kind="stable").index]
 
 
+def _vel_tip(t):
+    """Renglón de velocidad para el globito del mapa: '🚚 72 km/h · Encendido · reportó hace 5 min'."""
+    def uno(f):
+        v = pd.to_numeric(f.get("velocidad"), errors="coerce")
+        if pd.isna(v):
+            return "🛰️ Sin velocidad de Omnitracs"
+        txt = f"{'🚚' if v > 5 else '🛑'} {int(round(v))} km/h"
+        ign, rep = _txt(f.get("ignicion")), _txt(f.get("reporto"))
+        return txt + (f" · {ign}" if ign else "") + (f" · reportó {rep}" if rep else "")
+    return t.apply(uno, axis=1) if len(t) else pd.Series(dtype=object)
+
+
 def _txt(v):
     return "" if v is None or (isinstance(v, float) and pd.isna(v)) else str(v).strip()
 
@@ -2172,7 +2184,8 @@ def panel_monitoreo(dia, tipo_sel, puede_editar):
         mapa["color"] = mapa["_prio"].map(COLOR_MAPA)
         _s = lambda c: mapa[c].fillna("").astype(object).astype(str)
         mapa["tip"] = (mapa["alias"].fillna(mapa["eco"]).astype(object).astype(str) + "\n" + _s("estatus1") + " · "
-                       + _s("estatus2") + "\n" + _s("operador") + "\n→ " + _s("destino") + "\n" + _s("alerta"))
+                       + _s("estatus2") + "\n" + _vel_tip(mapa) + "\n" + _s("operador") + "\n→ " + _s("destino")
+                       + "\n" + _s("alerta"))
         mapa["alias"] = mapa["alias"].fillna(mapa["eco"])
         st.caption("🗺️ Mapa: 🔴 alerta roja · 🟠 alerta naranja · 🟢 en tiempo · ⚪ sin viaje")
         con_alias = st.checkbox("Mostrar alias en el mapa", value=True, key="alias_mapa",
