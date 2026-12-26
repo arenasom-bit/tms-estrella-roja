@@ -137,6 +137,8 @@ ENCABEZADO_ESPECIAL = {"cita_carga": ("#C00000", "#FFFFFF"), "cita_entrega": ("#
                        "llegada_carga": ("#000000", "#FFFFFF"), "llegada_descarga": ("#000000", "#FFFFFF"),
                        "comentario": ("#000000", "#FFFFFF")}
 ENCABEZADO_CELAYA = {"fecha_arribo": ("#C0E4F5", "#000000"), "estadia": ("#C0E4F5", "#000000")}
+# celdas con color propio en las tablas de CELAYA (como su Excel): UNIDAD azul claro, ESTADÍAS durazno en negritas
+CELDA_CELAYA = {"eco": "background:#83CCEB;", "estadia": "background:#FBE2D5;font-weight:700;"}
 
 # Lo que ya traia el Libro1 de COPPEL (se comparte con el cliente: se carga la primera vez)
 SEMILLA_COPPEL = {
@@ -633,6 +635,7 @@ def armar(plantilla, seccion, fuentes=None):
     df = pd.DataFrame(filas, columns=["id"] + [c.clave for c in sec.columnas])
     if conf.get("pepsico") and len(df):
         df = _sin_duplicados(df, autos)
+    if conf.get("pepsico") and len(df) and not seccion.startswith("celaya"):     # CELAYA va en el orden del Excel
         # como el filtro de su Excel: ESTATUS de la A a la Z (sin mover el orden dentro de cada estatus); sin ECO al final
         llave = df["status"].map(lambda x: _k(x) or "~") .where(df["eco"].map(_t) != "", "~~")
         df = df.loc[llave.sort_values(kind="stable").index].reset_index(drop=True)
@@ -771,6 +774,8 @@ def html_captura(plantilla, tablas):
                 if pep and c.clave in ("cita_carga", "cita_entrega", "llegada_descarga"):
                     clases.append("cita")
                 color = "" if (c.clave == "status" and not pep) else f"color:{conf['d_fg']};"
+                if pep and sec.clave.startswith("celaya"):
+                    color += CELDA_CELAYA.get(c.clave, "") + "padding:9px 6px;font-size:12px;"
                 celdas.append(f"<td class='{' '.join(clases)}' style='{color}'>{val}</td>")
             partes.append("<tr>" + "".join(celdas) + "</tr>")
         partes.append("</table></div>")
