@@ -60,12 +60,13 @@ BACHOCO_COLS = [Col("eco", "UNIDAD", "manual"), Col("origen", "ORIGEN", "semi"),
                 Col("status", "ESTATUS", "manual"), Col("operador", "OPERADOR", "semi"),
                 Col("telefono", "TELÉFONO", "semi")]
 
-PEPSICO_DED_COLS = [Col("eco", "ECO", "manual"), Col("operador", "OPERADOR", "semi"), Col("remolque", "REMOLQUE", "semi"),
+PEPSICO_DED_COLS = [Col("eco", " ", "manual"), Col("operador", "OPERADOR", "semi"), Col("remolque", "REMOLQUE", "semi"),
                     Col("origen", "ORIGEN", "semi"), Col("destino", "DESTINO", "semi"),
                     Col("folio", "FOLIO DEL CLIENTE", "semi"), Col("status", "ESTATUS", "semi"),
                     Col("ubicacion", "UBICACIÓN UNIDAD", "auto"), Col("cita_carga", "CITA DE CARGA", "semi"),
                     Col("llegada_carga", "LLEGADA A CARGA", "semi"), Col("cita_entrega", "CITA DE DESCARGA", "semi"),
-                    Col("llegada_descarga", "LLEGADA A DESCARGA", "semi"), Col("comentario", "OBSERVACIONES", "manual")]
+                    Col("llegada_descarga", "LLEGADA A DESCARGA", "semi"), Col("carga_one", "CARGA EN ONE", "manual"),
+                    Col("comentario", "OBSERVACIONES", "manual")]
 
 PEPSICO_SPOT_COLS = [Col("eco", "ECO", "manual"), Col("operador", "OPERADOR", "semi"), Col("remolque", "REMOLQUE", "semi"),
                      Col("placas_remolque", "PLACAS DE REMOLQUE", "semi"), Col("origen", "ORIGEN", "semi"),
@@ -73,7 +74,8 @@ PEPSICO_SPOT_COLS = [Col("eco", "ECO", "manual"), Col("operador", "OPERADOR", "s
                      Col("folio", "FOLIO DEL CLIENTE", "semi"), Col("status", "ESTATUS", "semi"),
                      Col("ubicacion", "UBICACIÓN UNIDAD", "auto"), Col("cita_carga", "CITA DE CARGA", "semi"),
                      Col("llegada_carga", "LLEGADA A CARGA", "semi"), Col("cita_entrega", "CITA DE DESCARGA", "semi"),
-                     Col("comentario", "OBSERVACIONES", "manual"), Col("barras", "BARRAS", "semi"),
+                     Col("carga_one", "CARGA EN ONE", "manual"), Col("comentario", "OBSERVACIONES", "manual"),
+                     Col("barras", "BARRAS", "semi"),
                      Col("rechazo", "RECHAZO", "manual"), Col("peplink", "PEPLINK", "manual"),
                      Col("comentario2", "OBSERVACIONES ", "manual")]
 
@@ -509,6 +511,8 @@ def _armar_pepsico(d, f, cols, seccion):
     elif _t(eco):
         auto.update(status="DISPONIBLE",
                     operador=(ult.get("operador") if ult is not None else None) or f.habitual.get(_k(eco), ""))
+    if d.get("_fijo"):                       # renglon copiado del Excel de estatus: se ve tal cual (sin llenar del plan)
+        auto = {"ubicacion": lugar, "hr": hr}
     # ESTATUS escrito a mano: vale para el folio con el que se escribio (si cambia el viaje, vuelve al automatico)
     man = dict(d)
     if _t(man.get("status")) and _t(man.get("_status_folio")) and _t(man.get("_status_folio")) != _t(auto.get("folio")):
@@ -519,6 +523,97 @@ def _armar_pepsico(d, f, cols, seccion):
         fila["placas_remolque"] = f.placas_remolque.get(_k(fila.get("remolque")), "")
     fila["status"] = fila.get("status", "")[:MAX_ESTATUS]
     return fila, auto
+
+
+# ---------------------------------------------------------- copiar el estatus que ya viene en el Excel del OneDrive
+def _celda(v):
+    if v is None:
+        return ""
+    if hasattr(v, "strftime"):
+        return f"{v:%d/%m/%Y %H:%M}"
+    return _t(v)
+
+
+_MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def _dia_mes(v):
+    return f"{v.day}-{_MESES[v.month - 1]}" if hasattr(v, "strftime") else _t(v)
+
+
+def _hora(v):
+    return f"{v.hour}:{v:%M:%S}" if hasattr(v, "strftime") else _t(v)
+
+
+def _hoja(libro, nombre):
+    return next((libro[h] for h in libro.sheetnames if _k(h) == nombre), None)
+
+
+def _primer(fila, desde, hasta):
+    return next((_celda(x) for x in fila[desde:hasta] if _celda(x)), "")
+
+
+def leer_estatus_excel(ruta):
+    """Lee las hojas 'ESTATUS PEPSICO DEDICADO' / 'ESTATUS SPOT PEPSICO' de un plan de carga del OneDrive.
+    Devuelve {(plantilla, seccion): [datos de cada renglon]} con lo que trae cada hoja."""
+    import openpyxl
+    libro = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
+    salida = {}
+    ws = _hoja(libro, "ESTATUS PEPSICO DEDICADO")
+    if ws is not None:
+        filas, dentro = [], False
+        for r in ws.iter_rows(max_col=22, values_only=True):
+            r = list(r) + [None] * 22
+            if _k(r[2]) == "OPERADOR":
+                dentro = True
+                continue
+            if dentro and _celda(r[1]):
+                filas.append(dict(eco=_celda(r[1]), operador=_celda(r[2]), remolque=_celda(r[3]), origen=_celda(r[4]),
+                                  destino=_celda(r[5]), folio=_celda(r[6]), status=_celda(r[7]), cita_carga=_celda(r[9]),
+                                  llegada_carga=_celda(r[10]), cita_entrega=_celda(r[11]), llegada_descarga=_celda(r[12]),
+                                  carga_one=_celda(r[13]), comentario=_primer(r, 14, 22)))
+        if filas:
+            salida[("PEPSICO DEDICADO", "dedicado")] = filas
+    ws = _hoja(libro, "ESTATUS SPOT PEPSICO")
+    if ws is not None:
+        sec, spot, celaya = None, [], {"celaya_ded": [], "celaya_spot": []}
+        for r in ws.iter_rows(max_col=22, values_only=True):
+            r = list(r) + [None] * 22
+            textos = {_k(x) for x in r if isinstance(x, str)}
+            if "PEPSICO SPOT" in textos:
+                sec = "spot"
+            elif "PEPSICO CELAYA DEDICADO" in textos:
+                sec = "celaya_ded"
+            elif "PEPSICO CELAYA SPOT" in textos:
+                sec = "celaya_spot"
+            elif textos & {"ECO", "UNIDAD", "OPERADOR"}:
+                continue
+            elif sec == "spot" and _celda(r[1]):
+                spot.append(dict(eco=_celda(r[1]), operador=_celda(r[2]), remolque=_celda(r[3]), placas_remolque=_celda(r[4]),
+                                 origen=_celda(r[5]), destino=_celda(r[6]), modalidad=_celda(r[7]), folio=_celda(r[8]),
+                                 status=_celda(r[9]), cita_carga=_celda(r[11]), llegada_carga=_celda(r[12]),
+                                 cita_entrega=_celda(r[13]), carga_one=_celda(r[14]), comentario=_celda(r[15]),
+                                 barras=_celda(r[16]), rechazo=_celda(r[17]), peplink=_celda(r[18]), comentario2=_celda(r[19])))
+            elif sec in celaya and _celda(r[6]):
+                celaya[sec].append(dict(eco=_celda(r[6]), remolque=_celda(r[7]), fecha_carga=_dia_mes(r[8]),
+                                        hora_carga=_hora(r[9]), folio=_celda(r[10]), destino=_celda(r[11]),
+                                        status=_celda(r[12]), fecha_arribo=_dia_mes(r[13]), estadia=_celda(r[14])))
+        if sec:
+            salida[("PEPSICO SPOT", "spot")] = spot
+            salida.update({("PEPSICO SPOT", k): v for k, v in celaya.items()})
+    return salida
+
+
+def importar_estatus_excel(ruta, quien="SISTEMA"):
+    """Pone en el e-PC el estatus tal como viene en el Excel (reemplaza esas tablas). Devuelve {(plantilla, seccion): n}."""
+    leido = leer_estatus_excel(ruta)
+    with bd.conexion() as con:
+        for (p, s) in leido:
+            con.execute("DELETE FROM estatus_filas WHERE plantilla = ? AND seccion = ?", [p, s])
+    for (p, s), filas in leido.items():
+        for d in filas:
+            agregar_fila(p, s, {**{k: v for k, v in d.items() if v}, "_fijo": 1}, quien=quien)
+    return {k: len(v) for k, v in leido.items()}
 
 
 def armar(plantilla, seccion, fuentes=None):
@@ -538,6 +633,9 @@ def armar(plantilla, seccion, fuentes=None):
     df = pd.DataFrame(filas, columns=["id"] + [c.clave for c in sec.columnas])
     if conf.get("pepsico") and len(df):
         df = _sin_duplicados(df, autos)
+        # como el filtro de su Excel: ESTATUS de la A a la Z (sin mover el orden dentro de cada estatus); sin ECO al final
+        llave = df["status"].map(lambda x: _k(x) or "~") .where(df["eco"].map(_t) != "", "~~")
+        df = df.loc[llave.sort_values(kind="stable").index].reset_index(drop=True)
     return df, autos
 
 
@@ -606,7 +704,8 @@ CSS_CAPTURA = """
 .er-est td.nw { white-space:nowrap; }
 .er-est td.op { min-width:170px; }
 .er-est .rotulo { text-align:center; font-weight:700; padding:6px; margin-top:14px; border:1px solid #000; border-bottom:none; }
-.er-est.pep td { font-weight:400; font-size:11.5px; }
+.er-est.pep td { font-weight:400; font-size:11px; white-space:nowrap; padding:2px 5px; }   /* un renglon, como su Excel */
+.er-est.pep td.ubi { max-width:none; }
 .er-est.pep td.cita { background:#F2F2F2; }
 .er-est .bloque + .bloque { margin-top: 26px; }
 </style>
