@@ -52,8 +52,7 @@ def _genericas(cita_entrega="CITA DE ENTREGA", con_cita_carga=True):
 
 COPPEL_COLS = [Col("hr", "HR. ACTUALIZADO", "auto"), Col("eco", "ECO", "manual"), Col("caja", "CAJA", "manual"),
                Col("origen", "ORIGEN", "manual"), Col("destino", "DESTINO", "manual"), Col("status", "STATUS", "manual"),
-               Col("ubicacion", "UBICACIÓN", "auto"), Col("comentario", "COMENTARIO", "manual"),
-               Col("cita_entrega", "CITA DESCARGA", "manual")]
+               Col("ubicacion", "UBICACIÓN", "auto"), Col("comentario", "COMENTARIO", "manual")]   # como su Excel actual
 
 BACHOCO_COLS = [Col("eco", "UNIDAD", "manual"), Col("origen", "ORIGEN", "semi"), Col("destino", "DESTINO", "semi"),
                 Col("cita_carga", "CITA CARGA", "semi"), Col("salida", "SALIDA", "semi"),
@@ -345,7 +344,8 @@ class Fuentes:
         if p is None:
             return "", ""
         hora = fmt_fecha(p["fecha"])
-        lugar = _t(p.get("ubicacion")) or self.lugares.get(clave_lugar(p["latitud"], p["longitud"]), "")
+        lugar = re.sub(r"\bnull\b", " ", _t(p.get("ubicacion")), flags=re.I)        # Omnitracs pone "null" sin geocerca
+        lugar = " ".join(lugar.split()) or self.lugares.get(clave_lugar(p["latitud"], p["longitud"]), "")
         if not lugar and pd.notna(p["latitud"]) and pd.notna(p["longitud"]):
             lugar = f"{float(p['latitud']):.4f}, {float(p['longitud']):.4f}"
         return hora, lugar
