@@ -8,8 +8,8 @@
 #      salida de descarga, factura, CP y la descarga real) lo trae solo el TMS desde el Plan de carga.
 #      Solo un MASTER puede corregirlo a mano.
 #    - MESA DE CONTROL (folio interno ... fecha de entrega a liquidacion) y ESTATUS: solo MASTER.
-#  REGLA: mientras el MASTER no la libere (ESTATUS = CERRADO), la UNIDAD y la CAJA de la devolucion
-#  NO pueden quedar disponibles ni asignarse a otro viaje.
+#  REGLA: mientras la devolucion no este CERRADA y su PEPLINK siga abierto, la UNIDAD y la CAJA
+#  NO pueden quedar disponibles ni asignarse a otro viaje (con PEPLINK CERRADO ya quedan libres).
 # =====================================================================
 import pandas as pd
 
@@ -174,12 +174,14 @@ def guardar(original, editado, quien, es_master):
 
 
 def bloqueados():
-    """Unidades y cajas con devolucion SIN liberar (estatus distinto de CERRADO): {'eco': {k: folio}, 'remolque': {...}}"""
+    """Unidades y cajas con devolucion SIN liberar: {'eco': {k: folio}, 'remolque': {...}}.
+    Bloquea mientras la devolucion NO este CERRADA y su PEPLINK siga abierto (con PEPLINK CERRADO la unidad ya
+    entrego la mercancia: queda libre aunque la mesa de control siga con el tramite)."""
     try:
         df = leer()
     except Exception:
         return {"eco": {}, "remolque": {}}
-    df = df[df["estatus"].map(_k) != "CERRADO"]
+    df = df[(df["estatus"].map(_k) != "CERRADO") & (df["estatus_peplink"].map(_k) != "CERRADO")]
     eco, rem = {}, {}
     for _, r in df.iterrows():
         u = _k(r.get("unidad_entrega")) or _k(r.get("eco"))

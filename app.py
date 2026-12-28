@@ -2731,8 +2731,8 @@ if "dyr" in T and _abierta("dyr"):
     st.subheader("↩️ DYR · Devoluciones y rechazos")
     st.caption("OPS escribe el **FOLIO CLIENTE** y los datos de la devolución; ATC lo de **PEPLINK** y los **cargos**; lo **formulado** (ECO, remolque, operador, "
                "origen, destino, cita, salida de descarga, factura, CP y descarga real) lo trae solo el e-PC del Plan de carga. "
-               "**Mesa de control** y **ESTATUS** solo el MASTER. Mientras el MASTER no la ponga en **CERRADO**, la unidad y la "
-               "caja de la devolución **no se pueden asignar ni quedan disponibles**.")
+               "**Mesa de control** y **ESTATUS** solo el MASTER. Mientras la devolución no esté **CERRADA** y su **PEPLINK** siga "
+               "abierto, la unidad y la caja **no se pueden asignar ni quedan disponibles** (con PEPLINK CERRADO quedan libres).")
     datos_dyr = dyr.leer()
     tot = len(datos_dyr)
     cuenta = datos_dyr["estatus"].fillna("").str.upper().value_counts()
