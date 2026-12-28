@@ -2729,7 +2729,7 @@ if "cat" in T and _abierta("cat"):
 if "dyr" in T and _abierta("dyr"):
   with T["dyr"]:
     st.subheader("↩️ DYR · Devoluciones y rechazos")
-    st.caption("OPS escribe el **FOLIO CLIENTE** y los datos de la devolución; lo **formulado** (ECO, remolque, operador, "
+    st.caption("OPS escribe el **FOLIO CLIENTE** y los datos de la devolución; ATC lo de **PEPLINK** y los **cargos**; lo **formulado** (ECO, remolque, operador, "
                "origen, destino, cita, salida de descarga, factura, CP y descarga real) lo trae solo el e-PC del Plan de carga. "
                "**Mesa de control** y **ESTATUS** solo el MASTER. Mientras el MASTER no la ponga en **CERRADO**, la unidad y la "
                "caja de la devolución **no se pueden asignar ni quedan disponibles**.")
@@ -2755,8 +2755,8 @@ if "dyr" in T and _abierta("dyr"):
     puede_master = es_master
     cfg_dyr = {"id": None}
     for c, titulo, grupo in dyr.CAMPOS:
-        marca = "" if grupo == "OPS" else (" 🔒" if grupo == "MESA" else " ⚙️")
-        bloq = not (puede_master or grupo == "OPS") or not (puede_master or perm["dyr_editar"])
+        marca = "" if grupo in dyr.CAPTURA else (" 🔒" if grupo == "MESA" else " ⚙️")
+        bloq = not (puede_master or grupo in dyr.CAPTURA) or not (puede_master or perm["dyr_editar"])
         if c in dyr.FECHAS:
             cfg_dyr[c] = st.column_config.DatetimeColumn(titulo + marca, format="DD/MM/YY HH:mm", disabled=bloq)
         elif c == "motivo":
@@ -2789,12 +2789,15 @@ if "dyr" in T and _abierta("dyr"):
         if not avisos_d:
             st.rerun()
     if puede_master:
-        with st.expander("📥 Cargar el Excel DYR PEPSICO (solo MASTER)"):
-            arch_dyr = st.file_uploader("Excel DYR", type=["xlsx"], key="dyr_excel")
+        with st.expander("📥 Cargar el DYR PEPSICO desde Excel (solo MASTER)"):
+            st.caption("Sirve el Excel DYR o el Plan de carga DEDICADO PEPSICO / SPOT del OneDrive (se lee su hoja DYR PEPSICO).")
+            arch_dyr = st.file_uploader("Excel DYR", type=["xlsx", "xlsm"], key="dyr_excel")
+            pisar_dyr = st.checkbox("Poner lo que diga el Excel en las devoluciones que ya existen", value=True, key="dyr_pisar",
+                                    help="Si no, solo se llena lo que está vacío en el e-PC.")
             if arch_dyr is not None and st.button("Cargar DYR", key="dyr_cargar"):
-                n, c = dyr.importar_excel(arch_dyr, USR)
+                n, c = dyr.importar_excel(arch_dyr, USR, reemplazar=pisar_dyr)
                 st.session_state.dyr_ver = st.session_state.get("dyr_ver", 0) + 1
-                st.session_state.mensaje = f"DYR cargado ✅  {n} nuevos · {c} completados"
+                st.session_state.mensaje = f"DYR cargado ✅  {n} nuevos · {c} actualizados"
                 st.rerun()
 
     # ---------------- ficha (como AG6:AH13 del Excel): solo se escribe el folio

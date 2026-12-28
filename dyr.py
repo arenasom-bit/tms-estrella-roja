@@ -2,7 +2,8 @@
 #  dyr.py - DYR: Devoluciones y Rechazos (Pepsico)
 #
 #  Reemplaza el Excel "DYR PEPSICO":
-#    - OPS captura el FOLIO CLIENTE y los datos de la devolucion.
+#    - OPS captura el FOLIO CLIENTE y los datos de la devolucion; ATC (y OPS) lo de PEPLINK y los cargos.
+#    - TC, SUPER TC y JEFE OPS solo lo consultan.
 #    - Lo FORMULADO (ECO, remolque, operador, origen, destino, localidad, modalidad, cita de carga,
 #      salida de descarga, factura, CP y la descarga real) lo trae solo el TMS desde el Plan de carga.
 #      Solo un MASTER puede corregirlo a mano.
@@ -14,7 +15,8 @@ import pandas as pd
 
 import base_datos as bd
 
-# (columna, encabezado del Excel, grupo)  grupo: OPS = OPS y MASTER · FORM = formulado · MESA = mesa de control (MASTER)
+# (columna, encabezado del Excel, grupo)  grupo: OPS / ATC = lo capturan OPS y ATC (y MASTER) · FORM = formulado ·
+#                                          MESA = mesa de control (MASTER)   (como el renglon 2 del Excel DYR PEPSICO)
 CAMPOS = [
     ("folio_cliente", "FOLIO CLIENTE", "OPS"),
     ("eco", "ECO", "FORM"), ("remolque", "REMOLQUE", "FORM"), ("operador", "OPERADOR", "FORM"),
@@ -24,19 +26,27 @@ CAMPOS = [
     ("cantidad", "CANTIDAD DE MERCANCIA", "OPS"), ("descripcion", "DESCRIPCIÓN DE MERCANCIA", "OPS"),
     ("motivo", "MOTIVO DE LA DEVOLUCION Y/O RECHAZO", "OPS"),
     ("descarga_real", "FECHA Y HORA DE DESCARGA REAL", "OPS"),
-    ("folio_peplink", "FOLIO PEPLINK", "OPS"), ("estatus_peplink", "ESTATUS PEPLINK", "OPS"),
+    ("folio_peplink", "FOLIO PEPLINK", "ATC"), ("estatus_peplink", "ESTATUS PEPLINK", "ATC"),
     ("entrada_patio", "ENTRADA PATIO", "OPS"),
     ("folio_interno", "FOLIO INTERNO DE ENTREGA", "MESA"), ("cantidad_entregar", "CANTIDAD A ENTREGAR", "MESA"),
-    ("cajas_cargo", "CAJAS A CARGO", "MESA"), ("motivo_cargo", "MOTIVO", "MESA"),
+    ("cajas_cargo", "CAJAS A CARGO", "ATC"), ("costo_cargo", "COSTO DE CARGO", "ATC"),
     ("unidad_entrega", "UNIDAD", "MESA"), ("caja_entrega", "CAJA", "MESA"), ("operador_entrega", "OPERADOR ENTREGA", "MESA"),
     ("estatus_entrega", "ESTATUS DE ENTREGA", "MESA"), ("fecha_entrega_pepsico", "FECHA DE ENTREGA A PEPSICO", "MESA"),
-    ("fecha_entrega_liquidacion", "FECHA DE ENTREGA A LIQUIDACION", "MESA"),
+    ("fecha_entrega_liquidacion", "FECHA DE ENTREGA A LIQUIDACIONES", "MESA"),
     ("comentarios", "COMENTARIOS", "OPS"), ("factura", "FACTURA", "FORM"), ("cp", "CP", "FORM"),
     ("estatus", "ESTATUS DEVOLUCIONES", "MESA"),
 ]
 COLS = [c for c, _, _ in CAMPOS]
 TITULO = {c: t for c, t, _ in CAMPOS}
 GRUPO = {c: g for c, _, g in CAMPOS}
+CAPTURA = {"OPS", "ATC"}                     # grupos que capturan OPS y ATC (lo demas: formulado o solo MASTER)
+# Posicion de cada columna en la hoja DYR PEPSICO (B = 1), para las columnas que vienen sin encabezado (CP, ESTATUS)
+POSICION = {1: "folio_cliente", 2: "eco", 3: "remolque", 4: "operador", 5: "origen", 6: "destino", 7: "localidad",
+            8: "modalidad", 9: "cita_carga", 10: "salida_descarga", 11: "cantidad", 12: "descripcion", 13: "motivo",
+            14: "descarga_real", 15: "folio_peplink", 16: "estatus_peplink", 17: "entrada_patio", 18: "folio_interno",
+            19: "cantidad_entregar", 20: "cajas_cargo", 21: "costo_cargo", 22: "unidad_entrega", 23: "caja_entrega",
+            24: "operador_entrega", 25: "estatus_entrega", 26: "fecha_entrega_pepsico", 27: "fecha_entrega_liquidacion",
+            28: "comentarios", 30: "cp", 31: "estatus"}
 FECHAS = {"cita_carga", "salida_descarga", "descarga_real", "fecha_entrega_pepsico", "fecha_entrega_liquidacion"}
 MOTIVOS = ["DAÑADO", "FALTANTE DE ORIGEN", "MERMAS", "MOJADO", "SOBRANTE", "PRODUCTO NO FACTURADO", "PRODUCTO NO PEDIDO",
            "PRODUCTO CAMBIADO", "PRODUCTO NO SOLICITADO", "SIN CONFIRMACION DE CITA"]
@@ -66,6 +76,10 @@ def crear_tabla(con):
     defs = ", ".join(f"{c} TEXT" for c in COLS)
     con.execute(f"CREATE TABLE IF NOT EXISTS dyr (id INTEGER PRIMARY KEY AUTOINCREMENT, {defs}, viaje_id INTEGER, "
                 "creado TEXT, creado_por TEXT, modificado TEXT, modificado_por TEXT)")
+    hay = {f[1] for f in con.execute("PRAGMA table_info(dyr)")}
+    for c in COLS:                                   # columnas nuevas del Excel (ej. COSTO DE CARGO)
+        if c not in hay:
+            con.execute(f"ALTER TABLE dyr ADD COLUMN {c} TEXT")
 
 
 def leer():
@@ -109,7 +123,7 @@ def guardar(original, editado, quien, es_master):
     Devuelve (nuevos, cambiados, borrados, avisos)."""
     usuario = quien.get("usuario") if isinstance(quien, dict) else str(quien)
     ahora = bd.AHORA_TXT()
-    permitido = set(COLS) if es_master else {c for c in COLS if GRUPO[c] == "OPS"}
+    permitido = set(COLS) if es_master else {c for c in COLS if GRUPO[c] in CAPTURA}
     avisos, nuevos, cambiados, borrados = [], 0, 0, 0
     ids_antes = {int(i) for i in original["id"].dropna()}
     ids_despues = {int(i) for i in editado["id"].dropna()} if "id" in editado else set()
@@ -195,45 +209,63 @@ def ficha(folio):
             ("ESTATUS", r.get("estatus"))]
 
 
-def importar_excel(archivo, quien):
-    """Carga el Excel DYR PEPSICO (encabezados en la fila 3). Por FOLIO CLIENTE: agrega lo que no exista y
-    llena lo vacio de lo que ya exista. Devuelve (nuevos, completados)."""
+def _hoja_dyr(wb, hoja=None):
+    """La hoja DYR del libro: la que se pida, la que se llame 'DYR PEPSICO' o, si no, la primera."""
+    nombres = [hoja] if hoja else []
+    nombres += ["DYR PEPSICO"]
+    for n in nombres:
+        for h in wb.sheetnames:
+            if _k(h) == _k(n):
+                return wb[h]
+    return wb.worksheets[0]
+
+
+def importar_excel(archivo, quien, hoja=None, reemplazar=False):
+    """Carga la hoja DYR PEPSICO (el Excel DYR o el Plan de carga DEDICADO PEPSICO / SPOT del OneDrive).
+    Por FOLIO CLIENTE: agrega lo que no exista. A lo que ya exista le llena lo vacio, o con reemplazar=True le pone
+    lo que diga el Excel (lo que el Excel trae vacio no se borra). Devuelve (nuevos, completados)."""
     from openpyxl import load_workbook
     wb = load_workbook(archivo, data_only=True, read_only=True)
-    ws = wb.worksheets[0]
-    filas = list(ws.iter_rows(values_only=True))
-    enc = [_k(x) for x in filas[2]]
+    ws = _hoja_dyr(wb, hoja)
+    filas = list(ws.iter_rows(max_col=40, values_only=True))
+    fila_enc = next((i for i, f in enumerate(filas[:10]) if "FOLIO CLIENTE" in {_k(x) for x in f}), 2)
+    enc = [_k(x) for x in filas[fila_enc]]
     por_titulo = {_k(t): c for c, t, _ in CAMPOS}
     por_titulo.update({"MOTIVO DE LA DEVOLUCION Y/O RECHAZO": "motivo", "OPERADOR": "operador",
-                       "UNIDAD": "unidad_entrega", "CAJA": "caja_entrega"})
+                       "UNIDAD": "unidad_entrega", "CAJA": "caja_entrega",
+                       "FECHA DE ENTREGA A LIQUIDACION": "fecha_entrega_liquidacion"})
     pos = {}
     for i, h in enumerate(enc):
         c = por_titulo.get(h)
         if h == "OPERADOR" and "operador" in pos.values():
             c = "operador_entrega"
-        if h == "MOTIVO" and "motivo" in pos.values():
-            c = "motivo_cargo"
+        if not h and enc[1:2] == ["FOLIO CLIENTE"]:          # sin encabezado: por su lugar en la hoja (CP, ESTATUS)
+            c = POSICION.get(i)
         if c and c not in pos.values():
             pos[i] = c
     actuales = {_k(f): int(i) for i, f in zip(*[leer()[c] for c in ("id", "folio_cliente")])}
+    previos = set(actuales)
     usuario = quien.get("usuario") if isinstance(quien, dict) else str(quien)
     nuevos = completados = 0
     ahora = bd.AHORA_TXT()
     with bd.conexion() as con:
-        for fila in filas[3:]:
+        for fila in filas[fila_enc + 1:]:
             d = {c: _texto(c, fila[i]) for i, c in pos.items() if i < len(fila)}
             folio = _k(d.get("folio_cliente"))
             if not folio or folio.startswith("#"):
                 continue
-            d = {c: (None if (v or "").upper() in ("NO ENCONTRADO", "#N/A") else v) for c, v in d.items()}
+            d = {c: (None if (v or "").upper() in ("NO ENCONTRADO", "#N/A", "N/A") else v) for c, v in d.items()}
+            if d.get("estatus"):
+                d["estatus"] = d["estatus"].upper()
             if folio in actuales:
                 ant = con.execute(f"SELECT {', '.join(COLS)} FROM dyr WHERE id = ?", [actuales[folio]]).fetchone()
                 if ant is None:
                     continue
-                vacios = {c: d[c] for j, c in enumerate(COLS) if c in d and d[c] and not ant[j]}
-                if vacios:
-                    con.execute(f"UPDATE dyr SET {', '.join(c + ' = ?' for c in vacios)}, modificado = ? WHERE id = ?",
-                                list(vacios.values()) + [ahora, actuales[folio]])
+                pisa = reemplazar and folio in previos         # un folio repetido en el mismo Excel solo completa
+                cambia = {c: d[c] for j, c in enumerate(COLS) if c in d and d[c] and (not ant[j] or (pisa and d[c] != ant[j]))}
+                if cambia:
+                    con.execute(f"UPDATE dyr SET {', '.join(c + ' = ?' for c in cambia)}, modificado = ?, modificado_por = ? "
+                                "WHERE id = ?", list(cambia.values()) + [ahora, usuario, actuales[folio]])
                     completados += 1
                 continue
             vid, plan = del_plan(folio)
@@ -247,5 +279,5 @@ def importar_excel(archivo, quien):
             nuevo_id = getattr(cur, "lastrowid", None) or con.execute("SELECT MAX(id) FROM dyr").fetchone()[0]
             actuales[folio] = int(nuevo_id)       # el mismo folio repetido en el Excel completa este renglon
             nuevos += 1
-    bd.bitacora(quien, "DYR_EXCEL_CARGADO", "DYR", f"{nuevos} nuevos · {completados} completados")
+    bd.bitacora(quien, "DYR_EXCEL_CARGADO", "DYR", f"{ws.title}: {nuevos} nuevos · {completados} actualizados")
     return nuevos, completados

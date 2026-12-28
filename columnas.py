@@ -141,7 +141,7 @@ PESTANAS = {
     "mon": "📍 Monitoreo",
     "est": "📣 Estatus clientes",         # el estatus que TC le manda a cada cliente (captura de pantalla)
     "op": "🚨 Levantar operativo",
-    "dyr": "↩️ DYR",                       # devoluciones y rechazos (OPS y MASTER)
+    "dyr": "↩️ DYR",                       # devoluciones y rechazos (capturan OPS y ATC · consultan TC, SUPER TC, JEFE OPS)
     "flota": "🚛 Flota",                   # Admin de Flota
     "mtto": "🔧 Mantenimiento",
     "dispo": "🟢 Disponibilidad",          # Control de disponibilidad de la flota (lo llenan OPS y JEFE OPS)
@@ -152,13 +152,15 @@ PESTANAS = {
 }
 
 PERMISOS = {
-    "ATC":   {"pestanas": ["plan", "nuevo", "est", "cat", "exp"], "agregar_borrar": True,  "editar": True,  "zam": True, "monitoreo_editar": False},
+    "ATC":   {"pestanas": ["plan", "nuevo", "mon", "est", "dyr", "cat", "exp"], "agregar_borrar": True,  "editar": True,  "zam": True,
+              "monitoreo_editar": False},                       # Monitoreo solo lectura · DYR lo captura
     "OPS":   {"pestanas": ["plan", "dyr", "cat", "exp"],   "agregar_borrar": False, "editar": True,  "zam": True, "monitoreo_editar": False},
-    "TC":    {"pestanas": ["plan", "mon", "exp"],                 "agregar_borrar": False, "editar": True,  "zam": False, "monitoreo_editar": True},
+    "TC":    {"pestanas": ["plan", "mon", "dyr", "exp"],          "agregar_borrar": False, "editar": True,  "zam": False, "monitoreo_editar": True,
+              "dyr_editar": False},                             # DYR solo lectura
     # SUPER TC: no monitorea; manda los Estatus a clientes, levanta Operativos y descarga plan / monitoreos.
     # Puede ponerse en modo TC (barra de la izquierda) cuando necesite monitorear.
-    "SUPER TC": {"pestanas": ["plan", "est", "op", "exp", "usr"], "agregar_borrar": False, "editar": False, "zam": False,
-                 "monitoreo_editar": False},
+    "SUPER TC": {"pestanas": ["plan", "est", "op", "dyr", "exp", "usr"], "agregar_borrar": False, "editar": False, "zam": False,
+                 "monitoreo_editar": False, "dyr_editar": False},   # DYR solo lectura
     "TODOS": {"pestanas": ["plan", "exp"],                        "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
     "ADF":   {"pestanas": ["flota", "usr"],                              "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
     "MTTO":  {"pestanas": ["mtto", "usr"],                               "agregar_borrar": False, "editar": False, "zam": False, "monitoreo_editar": False},
