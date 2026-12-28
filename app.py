@@ -2,6 +2,7 @@
 #  app.py - La pantalla de tu TMS (lo que ves en el navegador)
 # ==========================================================
 import hmac
+import re
 from datetime import date, datetime, time, timedelta
 
 import pandas as pd
@@ -378,10 +379,31 @@ def con_usados(opciones, serie):
     return list(opciones) + extra
 
 
-def tabla_a_excel(df):
+def tabla_a_excel(df, hoja="Monitoreo"):
     import io
     buf = io.BytesIO()
-    df.to_excel(buf, index=False, sheet_name="Monitoreo")
+    df.to_excel(buf, index=False, sheet_name=hoja)
+    return buf.getvalue()
+
+
+def _nombre_hoja(texto, usados):
+    """Nombre valido de pestaña de Excel (max 31, sin caracteres prohibidos) y sin repetir."""
+    base = re.sub(r"[:\\/?*\[\]]", "-", str(texto or "(SIN DATO)")).strip()[:31] or "(SIN DATO)"
+    nombre, n = base, 2
+    while nombre.upper() in usados:
+        nombre = f"{base[:28]} {n}"
+        n += 1
+    usados.add(nombre.upper())
+    return nombre
+
+
+def tablas_a_excel(grupos):
+    """grupos: {nombre: DataFrame} -> un Excel con una pestaña por grupo."""
+    import io
+    buf, usados = io.BytesIO(), set()
+    with pd.ExcelWriter(buf) as xw:
+        for nombre, df in grupos.items():
+            df.to_excel(xw, index=False, sheet_name=_nombre_hoja(nombre, usados))
     return buf.getvalue()
 
 
@@ -2948,6 +2970,19 @@ if "exp" in T and _abierta("exp"):
         f_v = todos_v["fecha_plan"].fillna("").astype(str)
         datos = todos_v[(f_v >= str(desde)) & (f_v <= str(hasta))]
         datos = datos.sort_values(["fecha_plan", "id"]).reset_index(drop=True)
+        # ---- de quien: todos, por operacion (tipo de operacion) o por cliente
+        g1, g2 = st.columns([1.6, 3])
+        por_exp = g1.radio("¿De quién?", ["Todos", "Por operación", "Por cliente"], horizontal=True, key="exp_por",
+                           help="Elige una o varias operaciones / clientes. Vacío = todos.")
+        campo_exp = {"Por operación": "tipo_operacion", "Por cliente": "cliente"}.get(por_exp)
+        sel_exp = []
+        if campo_exp:
+            valores_exp = datos[campo_exp].fillna("").astype(str).str.strip()
+            opciones_g = sorted(v for v in valores_exp.unique() if v)
+            sel_exp = g2.multiselect("Operaciones" if campo_exp == "tipo_operacion" else "Clientes", opciones_g,
+                                     key=f"exp_sel_{campo_exp}", placeholder="Todas" if campo_exp == "tipo_operacion" else "Todos")
+            if sel_exp:
+                datos = datos[valores_exp.isin(sel_exp)].reset_index(drop=True)
         if periodo_exp == opciones_exp[3] and len(datos):
             desde, hasta = pd.Timestamp(datos["fecha_plan"].min()).date(), pd.Timestamp(datos["fecha_plan"].max()).date()
         claves = [c.clave for c in COLUMNAS]
@@ -2962,21 +2997,34 @@ if "exp" in T and _abierta("exp"):
                 salida[k] = salida[k].map({True: "SI", False: "NO"})
         salida = salida.rename(columns={**TITULO_POR_CLAVE, "fecha_plan": "DÍA PLAN",
                                         "finalizado": "FINALIZADO", "cancelado": "CANCELADO"})
-        st.write(f"{len(salida)} viajes entre {desde:%d/%m/%Y} y {hasta:%d/%m/%Y}")
+        quien_exp = ", ".join(sel_exp) if sel_exp else ("todas las operaciones" if campo_exp == "tipo_operacion"
+                                                         else "todos los clientes")
+        st.write(f"{len(salida)} viajes entre {desde:%d/%m/%Y} y {hasta:%d/%m/%Y}" + (f" · {quien_exp}" if campo_exp else ""))
+        por_hoja = bool(campo_exp) and st.checkbox(
+            "Una pestaña por " + ("operación" if campo_exp == "tipo_operacion" else "cliente") + " en el Excel",
+            value=True, key="exp_por_hoja")
+        sufijo = ""
+        if campo_exp and sel_exp:
+            sufijo = "_" + re.sub(r"[^A-Za-z0-9]+", "_", "_".join(sel_exp))[:40].strip("_")
         st.dataframe(salida.head(500), hide_index=True)
         if len(salida) > 500:
             st.caption(f"Aquí solo se muestran los primeros 500; el archivo trae los {len(salida)}.")
         e1, e2, _ = st.columns([1.3, 1.3, 3])
+        grupo_exp = datos[campo_exp].fillna("").astype(str).str.strip().replace("", "(SIN DATO)") if campo_exp else None
         e1.download_button(
-            "⬇️ Descargar Excel", lambda: tabla_a_excel(salida), type="primary",
-            file_name=f"plan_carga_{desde}_a_{hasta}.xlsx",
+            "⬇️ Descargar Excel",
+            (lambda s_=salida, g_=grupo_exp: tablas_a_excel({k: s_[g_ == k] for k in sorted(g_.unique())}))
+            if por_hoja else (lambda s_=salida: tabla_a_excel(s_, "Plan de carga")),
+            type="primary", file_name=f"plan_carga_{desde}_a_{hasta}{sufijo}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            on_click=bd.bitacora, args=(USR, "EXPORTAR_EXCEL", f"{desde} a {hasta}", f"{len(salida)} viajes"),
+            on_click=bd.bitacora, args=(USR, "EXPORTAR_EXCEL", f"{desde} a {hasta}" + (f" · {quien_exp}" if campo_exp else ""),
+                                        f"{len(salida)} viajes"),
         )
         e2.download_button(
             "⬇️ Descargar CSV", lambda: salida.to_csv(index=False).encode("utf-8-sig"),
-            file_name=f"plan_carga_{desde}_a_{hasta}.csv", mime="text/csv",
-            on_click=bd.bitacora, args=(USR, "EXPORTAR_CSV", f"{desde} a {hasta}", f"{len(salida)} viajes"),
+            file_name=f"plan_carga_{desde}_a_{hasta}{sufijo}.csv", mime="text/csv",
+            on_click=bd.bitacora, args=(USR, "EXPORTAR_CSV", f"{desde} a {hasta}" + (f" · {quien_exp}" if campo_exp else ""),
+                                        f"{len(salida)} viajes"),
         )
     else:
         st.info("Elige la fecha final del rango.")
